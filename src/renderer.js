@@ -1097,7 +1097,7 @@
       });
     }
     if (els.settingsBarWidth) {
-      const width = Math.max(300, Math.min(640, Math.round(Number(settings.barWidth) || 410)));
+      const width = Math.max(180, Math.min(640, Math.round(Number(settings.barWidth) || 410)));
       els.settingsBarWidth.value = String(width);
       if (els.settingsBarWidthValue) els.settingsBarWidthValue.textContent = `${width} px`;
     }

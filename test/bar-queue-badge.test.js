@@ -11,14 +11,15 @@ const html = read('src/bar.html');
 const css = read('src/bar.css');
 const js = read('src/bar-renderer.js');
 const status = read('src/bar-status.js');
+const view = read('src/bar-view.js');
 
 test('输入条包含独立排队徽标，由队列数量控制显隐', () => {
   assert.match(html, /id="queueBadge"/);
   assert.match(html, /id="queueCount"/);
   assert.match(html, /class="queue-badge"/);
-  assert.match(js, /queueBadge\.hidden = !showQueue/);
-  assert.match(js, /queueCount > 0/);
-  assert.match(js, /actualKind === 'downloading' \|\| actualKind === 'pausing'/);
+  assert.match(js, /writeHidden\(queueBadge, !view\.queue\.show\)/);
+  assert.match(view, /queueCount > 0/);
+  assert.match(view, /actualKind === 'downloading' \|\| actualKind === 'pausing'/);
   assert.match(status, /queueCount: queued\.length/);
 });
 

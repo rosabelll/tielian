@@ -1,6 +1,6 @@
 'use strict';
 
-const BAR_WIDTH_MIN = 300;
+const BAR_WIDTH_MIN = 180;
 const BAR_WIDTH_MAX = 640;
 const BAR_WIDTH_DEFAULT = 410;
 

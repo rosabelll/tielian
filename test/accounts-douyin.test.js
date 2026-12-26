@@ -69,9 +69,11 @@ test('抖音扫码登录针对隐藏窗口节流与慢加载做了兜底', () =>
   assert.equal(DOUYIN_LOGIN_URL, 'https://www.douyin.com/user/self');
   // 隐藏窗口不节流定时器、不因被遮挡而降频
   assert.match(accountsSource, /backgroundThrottling:\s*false/);
-  assert.match(mainSource, /disable-features['"],\s*'CalculateNativeWinOcclusion,IntensiveWakeUpThrottling'/);
-  assert.match(mainSource, /disable-background-timer-throttling/);
-  assert.match(mainSource, /disable-renderer-backgrounding/);
+  // 主进程不再全局关闭后台节流/遮挡检测，改为只在需要的窗口上单独关闭
+  assert.match(mainSource, /barWindow[\s\S]*?backgroundThrottling:\s*false/);
+  assert.doesNotMatch(mainSource, /appendSwitch\('disable-renderer-backgrounding'\)/);
+  assert.doesNotMatch(mainSource, /appendSwitch\('disable-background-timer-throttling'\)/);
+  assert.doesNotMatch(mainSource, /CalculateNativeWinOcclusion/);
   // 加载阶段快速轮询、较长的超时、必要时显示登录窗口并支持点击页面「登录」按钮
   assert.match(accountsSource, /DY_QR_POLL_INTERVAL\s*=\s*250/);
   assert.match(accountsSource, /DY_QR_TIMEOUT\s*=\s*90000/);

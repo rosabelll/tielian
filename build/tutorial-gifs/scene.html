@@ -326,7 +326,7 @@ function sceneSave(t) {
   const hl = pulse(t, 0.82, 1.75) > 0.02;
   rr(116, 25, 276, 26, 13, hl ? C.accentSoft : '#ffffff', hl ? C.accent : '#e6ddd0', hl ? 1.8 : 1.3);
   lockIcon(134, 38.5, hl ? C.accentDeep : C.soft, hl ? C.accentSoft : '#ffffff');
-  txt('bilibili.com/video/BV1GJ411x7h7', 149, 39.5, 11, hl ? C.accentDeep : C.ink2, 600, 'left');
+  txt('bilibili.com/video/BV14y4y1M7cC', 149, 39.5, 11, hl ? C.accentDeep : C.ink2, 600, 'left');
   // copy button
   const copied = t >= 0.84;
   const copyPress = pulse(t, 0.68, 0.96);
@@ -857,8 +857,205 @@ function sceneTasks(t) {
   }
 }
 
+/* ---------- scene 5: long-press & move the capsule ---------- */
+function drawTaskbarCompact() {
+  rr(0, 264, W, 56, 0, '#ebe2d4');
+  line(0, 264.5, W, 264.5, '#dcd1c1', 1.4);
+  line(0, 266, W, 266, 'rgba(255, 255, 255, 0.55)', 1.2);
+
+  const iy = 292;
+  // compact app icons on the left leave room for the capsule to slide
+  const sq = 6.6, gap = 1.4, half = (sq * 2 + gap) / 2;
+  [[0, 0], [sq + gap, 0], [0, sq + gap], [sq + gap, sq + gap]].forEach(([dx, dy]) => {
+    rr(15 + dx, iy - half + dy, sq, sq, 1.4, '#7fa9d6');
+  });
+  // folder
+  rr(38, iy - 6.2, 13, 4, 1.5, '#e3b877');
+  rr(38, iy - 2.2, 16, 8.8, 2, '#ecc98f');
+  // browser
+  circ(68, iy, 6.8, '#fffdf9', '#9d9286', 1.5);
+  circ(68, iy, 2.6, '#9d9286');
+
+  // tray: same optical alignment as scene 1 (glyph boxes centred on iy)
+  const wifiY = iy + 5.9;
+  ctx.save();
+  ctx.strokeStyle = C.soft;
+  ctx.lineWidth = 1.8;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 3; i += 1) {
+    ctx.beginPath();
+    ctx.arc(480, wifiY, 3.7 + i * 3.5, -Math.PI * 0.8, -Math.PI * 0.2);
+    ctx.stroke();
+  }
+  ctx.restore();
+  circ(480, wifiY, 1.5, C.soft);
+  rr(496, 289.5, 5, 6, 1.4, C.soft);
+  ctx.beginPath();
+  ctx.moveTo(501, 292.5);
+  ctx.lineTo(507, 287);
+  ctx.lineTo(507, 298);
+  ctx.lineTo(501, 294.5);
+  ctx.closePath();
+  ctx.fillStyle = C.soft;
+  ctx.fill();
+  txt('12:30', 544, 293.4, 10, C.soft, 600, 'right');
+}
+
+function grabHand(x, y, opacity) {
+  if (opacity !== undefined) ctx.globalAlpha = opacity;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  // fingers
+  [[-7.4, -7.6, 3.6, 9.2], [-3.0, -9.8, 3.8, 11.2], [1.4, -9.0, 3.8, 10.4], [5.6, -6.6, 3.6, 8.4]].forEach(([fx, fy, fw, fh]) => {
+    rr(fx, fy, fw, fh, fw / 2, '#fffdf9', C.ink, 2.0);
+  });
+  // palm covers the lower part of the fingers
+  rr(-8.4, -2.6, 17.4, 11.4, 5, '#fffdf9', C.ink, 2.0);
+  // thumb wrapped over the left edge
+  ctx.save();
+  ctx.translate(-7.4, 1.6);
+  ctx.rotate(-0.62);
+  rr(-2.4, -5.2, 4.8, 10, 2.4, '#fffdf9', C.ink, 2.0);
+  ctx.restore();
+  ctx.restore();
+  if (opacity !== undefined) ctx.globalAlpha = 1;
+}
+
+function sceneMove(t) {
+  ctx.fillStyle = C.bg;
+  ctx.fillRect(0, 0, W, H);
+  circ(506, 48, 78, '#fbece9');
+  circ(54, 288, 66, '#f0e8db');
+
+  drawTaskbarCompact();
+
+  const barW = 252, barH = 38, barR = 19, barY = 273;
+  const barX0 = 86, barX1 = 172;
+  const pressT = 0.70, chargeStart = 0.78, armedT = 1.45;
+  const dragStart = 1.80, dragEnd = 3.02;
+  const dx = easeInOut(seg(t, dragStart, dragEnd)) * (barX1 - barX0);
+  const bx = barX0 + dx;
+  const armed = t >= armedT && t < dragEnd;
+  const cp = seg(t, chargeStart, armedT);
+  const lift = t >= dragEnd
+    ? 1 - easeOut(seg(t, dragEnd, dragEnd + 0.28))
+    : (t >= armedT ? easeOut(seg(t, armedT, armedT + 0.2)) : 0);
+  const press = pulse(t, pressT, pressT + 0.16) + pulse(t, dragEnd, dragEnd + 0.24);
+  const scale = 1 + 0.032 * lift - 0.022 * Math.min(1, press);
+
+  // ghost of the original slot while the bar is being moved away
+  if (t >= dragStart && t < dragEnd + 0.4) {
+    const ghostA = easeOut(seg(t, dragStart, dragStart + 0.24)) * (1 - seg(t, dragEnd, dragEnd + 0.4));
+    ctx.save();
+    ctx.globalAlpha = ghostA * 0.85;
+    ctx.setLineDash([4, 5]);
+    rr(barX0, barY, barW, barH, barR, null, '#c9bcae', 1.6);
+    ctx.restore();
+  }
+
+  // capsule shadow grows while lifted
+  if (lift > 0.01) {
+    ctx.save();
+    ctx.globalAlpha = 0.22 * lift;
+    rr(bx + 1, barY + 6 + 5 * lift, barW - 2, barH, barR, '#3a2c22');
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.translate(bx + barW / 2, barY + barH / 2);
+  ctx.scale(scale, scale);
+  ctx.translate(-(bx + barW / 2), -(barY + barH / 2));
+  // layered body: bottom bevel + face
+  rr(bx, barY + 3, barW, barH, barR, '#cfc4b5');
+  const holdK = t < armedT ? cp * 0.7 : (t < dragEnd ? 1 : 1 - seg(t, dragEnd, dragEnd + 0.3));
+  rr(bx, barY, barW, barH, barR, armed ? '#2b2420' : C.ink, holdK > 0.01 ? `rgba(236, 91, 94, ${holdK})` : null, armed ? 2 : 1.5);
+
+  // contents (dimmed while armed, like the real bar waiting to be dragged)
+  ctx.save();
+  ctx.globalAlpha *= armed ? 0.24 : 1;
+  circ(bx + 27, barY + 19, 5, '#7a6d62');
+  txt('复制链接，单击这里下载', bx + 47, barY + 20, 11, '#d9cfc2', 600, 'left');
+  const ix = bx + barW - 26, iy = barY + 20;
+  line(ix, iy - 7, ix, iy + 5, '#d9cfc2', 2.1);
+  line(ix - 6, iy, ix, iy + 6, '#d9cfc2', 2.1);
+  line(ix + 6, iy, ix, iy + 6, '#d9cfc2', 2.1);
+  line(ix - 8, iy + 9, ix + 8, iy + 9, '#d9cfc2', 2.1);
+  ctx.restore();
+
+  // charge line along the bottom edge (matches the long-press progress line)
+  if (cp > 0.01 && t < dragEnd + 0.3) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(bx, barY, barW, barH, barR);
+    ctx.clip();
+    ctx.globalAlpha *= 1 - seg(t, dragEnd, dragEnd + 0.3);
+    rr(bx, barY + barH - 4, Math.max(4, barW * cp), 3, 1.5, C.accent);
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // press point (centre of the capsule, used by both the pointer and the grabbing hand)
+  const px = barX0 + barW / 2, py = 290;
+
+  // hint pill: hold for about a second
+  const hintIn = easeOut(seg(t, 0.74, 0.9));
+  const hintOut = easeOut(seg(t, 1.34, 1.5));
+  const hintA = hintIn * (1 - hintOut);
+  if (hintA > 0.01) {
+    ctx.save();
+    ctx.globalAlpha = hintA;
+    ctx.translate(px + 5, 238 - (1 - hintIn) * 4);
+    rr(-52, -14, 104, 28, 14, '#e7ded1');
+    rr(-52, -17, 104, 28, 14, C.card, C.accent, 1.8);
+    ctx.beginPath();
+    ctx.arc(-35, -3, 8, 0, Math.PI * 2);
+    ctx.strokeStyle = C.accentSoft;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    if (cp > 0) {
+      ctx.beginPath();
+      ctx.arc(-35, -3, 8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * cp);
+      ctx.strokeStyle = C.accent;
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+    txt('长按约 1 秒', -20, -2.4, 10.5, C.ink, 700, 'left');
+    ctx.restore();
+  }
+
+  // confirmation pill after dropping
+  const doneIn = easeOut(seg(t, 3.2, 3.38));
+  const doneOut = seg(t, 4.18, 4.4);
+  const doneA = doneIn * (1 - doneOut);
+  if (doneA > 0.01) {
+    const cx = barX1 + barW / 2;
+    ctx.save();
+    ctx.globalAlpha = doneA;
+    ctx.translate(cx, 238 - (1 - doneIn) * 5);
+    rr(-52, -14, 104, 28, 14, '#dcebe2');
+    rr(-52, -17, 104, 28, 14, C.card, C.ok, 1.8);
+    circ(-29, -3, 8.4, C.ok);
+    check(-29, -3, 5, C.white, 1.8);
+    txt('已记住位置', -15.5, -2.4, 10.5, C.ok, 700, 'left');
+    ctx.restore();
+  }
+
+  // cursor: pointer slides in, turns into a grabbing hand while dragging
+  const curIn = easeInOut(seg(t, 0.12, 0.62));
+  const curOut = easeInOut(seg(t, 3.32, 4.12));
+  const cx = curIn * px + (1 - curIn) * 408 + dx + curOut * (430 - px - dx);
+  const cy = curIn * py + (1 - curIn) * 232 + curOut * (228 - py);
+  const handA = easeOut(seg(t, armedT, armedT + 0.12)) * (1 - easeOut(seg(t, dragEnd, dragEnd + 0.12)));
+  if (handA < 0.99) cursor(cx, cy, undefined, 1 - handA);
+  if (handA > 0.01) grabHand(cx + 3, cy + 3, handA);
+}
+
 const SCENES = {
   'save-link': sceneSave,
+  'move-bar': sceneMove,
   'panel-quality': scenePanel,
   'login-account': sceneLogin,
   'tasks-folder': sceneTasks,

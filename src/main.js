@@ -122,6 +122,10 @@ const DEFAULT_SETTINGS = {
 };
 
 let mainWindow = null;
+let mainReady = false;
+let pendingMainTrigger = '';
+let mainRecycleTimer = null;
+const MAIN_IDLE_RECYCLE_MS = 5 * 60 * 1000;
 let barWindow = null;
 let barReady = false;
 let barShowDeadline = 0;
@@ -158,17 +162,13 @@ let changelogPromptShown = false;
 let tutorialPromptShown = false;
 
 app.setName(APP_NAME);
-// This utility only renders a light 2D panel. Keeping rendering on the CPU
-// avoids blank-window GPU crashes on remote desktops and virtual machines.
+// 只有需要常驻刷新的窗口显式关闭后台节流（输入条、登录窗口在自己的
+// BrowserWindow 上设置 backgroundThrottling: false）；主面板恢复 Chromium
+// 默认节流与系统遮挡检测，隐藏/被盖住时不再绘制，内存也能被回收。
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-gpu');
 app.commandLine.appendSwitch('disable-gpu-sandbox');
 app.commandLine.appendSwitch('in-process-gpu');
-// The hidden Douyin login window must keep rendering and polling even though it sits off-screen.
-app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,IntensiveWakeUpThrottling');
-app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-app.commandLine.appendSwitch('disable-renderer-backgrounding');
-app.commandLine.appendSwitch('disable-background-timer-throttling');
 // Completion chime plays without a gesture once a download finishes.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 if (process.env.TIELIAN_DEBUG_PORT) {
@@ -528,10 +528,16 @@ function barStatusSnapshot() {
   return computeBarStatus({ tasks, queue, now: Date.now(), flash: barFlash });
 }
 
+// 状态快照没变化就不跨进程发送：下载中每秒一次的 tick、托盘刷新等不再
+// 反复触发渲染端重算，只有百分比/文案/排队数真正变化时才推。
+let lastBarStatusKey = '';
 function notifyBarStatus() {
-  if (barWindow && !barWindow.isDestroyed()) {
-    barWindow.webContents.send('bar:status', barStatusSnapshot());
-  }
+  if (!barWindow || barWindow.isDestroyed()) return;
+  const snapshot = barStatusSnapshot();
+  const key = JSON.stringify(snapshot);
+  if (key === lastBarStatusKey) return;
+  lastBarStatusKey = key;
+  barWindow.webContents.send('bar:status', snapshot);
 }
 
 function notifyBarSettings() {
@@ -709,14 +715,7 @@ async function requestApplyUpdate() {
 }
 
 function deliverPanelText(text) {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  const send = () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('clipboard:fill', { text: String(text || '') });
-    }
-  };
-  if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send);
-  else send();
+  sendToMainWindow('clipboard:fill', { text: String(text || '') });
 }
 
 function openPanelWithText(text) {
@@ -1030,10 +1029,12 @@ function createBarWindow() {
       sandbox: false,
       spellcheck: false,
       devTools: true,
+      backgroundThrottling: false,
     },
   });
   barWindow.setMenu(null);
   applyBarTopmost();
+  lastBarStatusKey = '';
   barWindow.loadFile(path.join(__dirname, 'bar.html'));
 
   barWindow.once('ready-to-show', () => {
@@ -1083,25 +1084,78 @@ function setupHotkey() {
   return result;
 }
 
-function showWindow(trigger = 'open') {
-  if (!mainWindow) return;
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  if (mainWindow && !mainWindow.isVisible()) {
-    positionWindow();
-    applyPinOnTop();
-    mainWindow.show();
-  } else {
-    applyPinOnTop();
+// 主面板改为按需创建：启动时只创建任务栏输入条，第一次要打开面板、弹教程/公告
+// 时才真正创建主面板；隐藏超过 5 分钟且没有进行中的下载时销毁它，把渲染进程和
+// 内存还给系统，下次打开再由 app:bootstrap 恢复界面状态。
+function ensureMainWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
+  createWindow();
+  return mainWindow;
+}
+
+function sendToMainWindow(channel, payload) {
+  const win = ensureMainWindow();
+  if (!win) return;
+  const send = () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+  };
+  if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send);
+  else send();
+}
+
+function cancelMainRecycle() {
+  if (mainRecycleTimer) {
+    clearTimeout(mainRecycleTimer);
+    mainRecycleTimer = null;
   }
+}
+
+function scheduleMainRecycle(delay = MAIN_IDLE_RECYCLE_MS) {
+  cancelMainRecycle();
+  mainRecycleTimer = setTimeout(() => {
+    mainRecycleTimer = null;
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isVisible() || mainDrag) return;
+    const busy = Boolean(manager && manager.snapshot().some((task) => ['queued', 'downloading', 'pausing', 'processing'].includes(task.status)));
+    if (busy) {
+      scheduleMainRecycle(60 * 1000);
+      return;
+    }
+    const win = mainWindow;
+    mainWindow = null;
+    mainReady = false;
+    pendingMainTrigger = '';
+    endMainDrag();
+    logLine('main window recycled while hidden');
+    try { win.destroy(); } catch { /* already gone */ }
+  }, delay);
+}
+
+function revealMainWindow(trigger) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  positionWindow();
+  applyPinOnTop();
+  if (!mainWindow.isVisible()) mainWindow.show();
   mainWindow.focus();
   mainWindow.webContents.send('window:shown', { trigger });
+}
+
+function showWindow(trigger = 'open') {
+  const win = ensureMainWindow();
+  if (!win) return;
+  cancelMainRecycle();
+  if (!mainReady) {
+    pendingMainTrigger = trigger;
+    return;
+  }
+  revealMainWindow(trigger);
 }
 
 // 全新安装的首次启动展示「使用教程」；从旧版本升级上来的用户不弹（tutorialPending 为 false）。
 function showPendingTutorial() {
   if (tutorialPromptShown) return false;
   if (!settings.tutorialPending) return false;
-  if (!mainWindow || mainWindow.isDestroyed()) return false;
   tutorialPromptShown = true;
   logLine('tutorial: showing first-run tutorial');
   showWindow('tutorial');
@@ -1116,7 +1170,6 @@ function showPendingChangelog() {
   const version = app.getVersion();
   const notes = releaseNotesFor(version);
   if (!notes || settings.lastSeenVersion === version) return false;
-  if (!mainWindow || mainWindow.isDestroyed()) return false;
   changelogPromptShown = true;
   logLine(`changelog: showing release notes for v${version}`);
   showWindow('changelog');
@@ -1125,17 +1178,16 @@ function showPendingChangelog() {
 
 function hideWindow() {
   endMainDrag();
-  if (mainWindow && mainWindow.isVisible()) mainWindow.hide();
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) mainWindow.hide();
 }
 
 function openSettingsWindow(trigger = 'settings') {
   showWindow(trigger);
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ui:open-settings');
+  sendToMainWindow('ui:open-settings');
 }
 
 function toggleWindow(trigger = 'toggle') {
-  if (!mainWindow) return;
-  if (mainWindow.isVisible() && mainWindow.isFocused()) hideWindow();
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) hideWindow();
   else showWindow(trigger);
 }
 
@@ -1163,6 +1215,7 @@ function sendTasks() {
 }
 
 function createWindow() {
+  mainReady = false;
   mainWindow = new BrowserWindow({
     width: 464,
     height: 712,
@@ -1197,18 +1250,25 @@ function createWindow() {
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
 
   mainWindow.once('ready-to-show', () => {
-    // Startup now shows only the taskbar input bar; the full panel opens when
-    // the bar, tray icon or global hotkey asks for it.
+    mainReady = true;
+    if (pendingMainTrigger) {
+      const trigger = pendingMainTrigger;
+      pendingMainTrigger = '';
+      revealMainWindow(trigger);
+    }
+    // 延迟检查首启教程与未读更新说明（有标记时才会真正显示并创建面板）。
     setTimeout(showPendingTutorial, 350);
     setTimeout(showPendingChangelog, 350);
   });
   mainWindow.on('show', () => {
+    cancelMainRecycle();
     positionWindow();
     rebuildTrayMenu();
   });
   mainWindow.on('hide', () => {
     endMainDrag();
     rebuildTrayMenu();
+    scheduleMainRecycle();
   });
   mainWindow.on('blur', endMainDrag);
   mainWindow.on('close', (event) => {
@@ -1217,12 +1277,15 @@ function createWindow() {
       hideWindow();
     }
   });
-  mainWindow.on('closed', () => { mainWindow = null; });
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+    mainReady = false;
+  });
 }
 
 function fillFromClipboard() {
   showWindow('clipboard');
-  if (mainWindow) mainWindow.webContents.send('clipboard:fill');
+  sendToMainWindow('clipboard:fill');
 }
 
 // 下载进度期间 sendTasks() 每秒会调用一次 rebuildTrayMenu()：先比对影响菜单内容的签名，
@@ -1640,19 +1703,13 @@ function extractInvocationLink(argv) {
 }
 
 function deliverClipboardFill(url) {
-  if (!url || !mainWindow || mainWindow.isDestroyed()) return;
-  const send = () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('clipboard:fill', { text: url });
-    }
-  };
-  if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send);
-  else send();
+  if (!url) return;
+  sendToMainWindow('clipboard:fill', { text: url });
 }
 
 function activateFromExternal(url) {
   const target = typeof url === 'string' ? url : '';
-  if (!app.isReady() || !mainWindow || mainWindow.isDestroyed()) {
+  if (!app.isReady()) {
     pendingActivation = { url: target };
     return;
   }
@@ -1758,9 +1815,8 @@ function startPrimary() {
     barShowDeadline = Date.now() + 1500;
     setupUpdates();
     registerIpc();
-    // Windows must exist before the probe starts so the guard thread receives
-    // the bar's real HWND; otherwise it can only fall back to a title lookup.
-    createWindow();
+    // 输入条窗口必须先存在，探针的 z 序守卫线程才能拿到真实 HWND；
+    // 主面板不在这里创建，等到第一次需要时再懒加载（见 ensureMainWindow）。
     createBarWindow();
     setupProbe();
     createTray();
@@ -1823,6 +1879,7 @@ function startPrimary() {
     if (updateAutoFirstTimer) { clearTimeout(updateAutoFirstTimer); updateAutoFirstTimer = null; }
     if (updateAutoInterval) { clearInterval(updateAutoInterval); updateAutoInterval = null; }
     if (tasksPushTimer) { clearTimeout(tasksPushTimer); tasksPushTimer = null; }
+    cancelMainRecycle();
     if (manager) manager.shutdown();
     if (accounts) accounts.shutdown();
     if (instanceServer) {

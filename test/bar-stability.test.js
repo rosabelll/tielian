@@ -10,21 +10,21 @@ const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 
 test('sysprobe 内置 z 序守卫线程，按 --bar-hwnd / --bar-title 启用', () => {
-  const src = read('build_tools/sysprobe.py');
-  assert.match(src, /def bar_guard_loop\(/, '应有守卫循环');
+  const src = read('build_tools/sysprobe/main.go');
+  assert.match(src, /func barGuardLoop\(/, '应有守卫循环');
   assert.match(src, /--bar-hwnd=/, '应解析 --bar-hwnd 参数');
   assert.match(src, /--bar-title=/, '应解析 --bar-title 兜底参数');
-  assert.match(src, /SWP_NOACTIVATE \| SWP_NOOWNERZORDER/, '重新置顶时不激活窗口');
-  assert.match(src, /threading\.Thread\(\s*target=bar_guard_loop/, '非 --once 时启动守卫线程');
+  assert.match(src, /swpNoActivate\|swpNoOwnerZOrder/, '重新置顶时不激活窗口且不改变归属层级');
+  assert.match(src, /go barGuardLoop\(guardHwnd, guardTitle\)/, '非 --once 时启动守卫协程');
   // 只在任务栏盖住输入条时抬手，浮层/开始菜单等其它置顶窗口不抢。
-  assert.match(src, /class_name\(root\) in TASKBAR_CLASSES/);
+  assert.match(src, /taskbarClasses\[className\(root\)\]/);
 });
 
 test('探针缓存最后一次有效的托盘边界，回退时不把输入条甩到右侧', () => {
-  const src = read('build_tools/sysprobe.py');
-  assert.match(src, /_TRAY_CACHE = \{\}/);
-  assert.match(src, /cached = _TRAY_CACHE\.get\(int\(hwnd\)\)/);
-  assert.match(src, /"trayFallback": bool\(tray_fallback\)/);
+  const src = read('build_tools/sysprobe/main.go');
+  assert.match(src, /trayCache\s*=\s*map\[uintptr\]int32\{\}/);
+  assert.match(src, /cached, exists := trayCache\[hwnd\]/);
+  assert.match(src, /TrayFallback bool\s+`json:"trayFallback"`/);
   const layout = read('src/bar-layout.js');
   assert.match(layout, /trayFallback: Boolean\(taskbar\.trayFallback\)/);
   assert.match(layout, /if \(bar\.trayFallback\) \{\s*\/\/ The probe lost the tray children/);

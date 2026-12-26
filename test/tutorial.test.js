@@ -19,8 +19,8 @@ function gifInfo(file) {
   return { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8), size: buf.length };
 }
 
-test('教程场景：4 个场景覆盖核心操作，GIF 资源存在且尺寸体积合理', () => {
-  assert.deepEqual(TUTORIAL_SCENES.map((s) => s.id), ['save-link', 'panel-quality', 'login-account', 'tasks-folder']);
+test('教程场景：5 个场景覆盖核心操作，GIF 资源存在且尺寸体积合理', () => {
+  assert.deepEqual(TUTORIAL_SCENES.map((s) => s.id), ['save-link', 'move-bar', 'panel-quality', 'login-account', 'tasks-folder']);
   for (const scene of TUTORIAL_SCENES) {
     assert.ok(scene.tab && scene.title && scene.description);
     assert.match(scene.gif, /^\.\.\/assets\/tutorial\/[a-z-]+\.gif$/);
@@ -33,6 +33,17 @@ test('教程场景：4 个场景覆盖核心操作，GIF 资源存在且尺寸�
   }
   // 音乐不是主打功能，教程不包含歌单/专辑批量下载场景
   assert.ok(!TUTORIAL_SCENES.some((s) => /歌单|专辑|批量/.test(s.title + s.description)));
+  // 新增的移动教程说明长按后拖动并记住位置
+  const moveScene = TUTORIAL_SCENES.find((s) => s.id === 'move-bar');
+  assert.match(moveScene.title + moveScene.description, /长按/);
+  assert.match(moveScene.description, /拖动/);
+});
+
+test('教程取样：一键保存示例使用指定视频链接，且不展示视频标题', () => {
+  const sceneSource = fs.readFileSync(path.join(root, 'build', 'tutorial-gifs', 'scene.html'), 'utf8');
+  assert.match(sceneSource, /bilibili\.com\/video\/BV14y4y1M7cC/);
+  assert.ok(!sceneSource.includes('勇敢牛牛'));
+  assert.match(sceneSource, /'move-bar': sceneMove/);
 });
 
 test('页面：设置里有教程入口，教程弹层结构完整并加载场景数据脚本', () => {

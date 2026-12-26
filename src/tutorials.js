@@ -19,6 +19,13 @@
       gif: '../assets/tutorial/save-link.gif',
     },
     {
+      id: 'move-bar',
+      tab: '移动输入条',
+      title: '长按输入条，可以拖动位置',
+      description: '在任务栏的输入条上按住左键约 1 秒，等它亮起后就能左右拖动，也可以拖到另一块屏幕；松手后位置会被记住。',
+      gif: '../assets/tutorial/move-bar.gif',
+    },
+    {
       id: 'panel-quality',
       tab: '粘贴与清晰度',
       title: '粘贴链接，选好清晰度再保存',

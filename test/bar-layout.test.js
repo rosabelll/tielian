@@ -307,10 +307,10 @@ test('同型号显示器错位摆放时按位置优先配对任务栏', () => {
 });
 
 test('输入条宽度限制在允许区间内', () => {
-  assert.equal(BAR_WIDTH_MIN, 300);
+  assert.equal(BAR_WIDTH_MIN, 180);
   assert.equal(BAR_WIDTH_MAX, 640);
   assert.equal(clampBarWidth(410), 410);
-  assert.equal(clampBarWidth(120), 300);
+  assert.equal(clampBarWidth(120), 180);
   assert.equal(clampBarWidth(999), 640);
   assert.equal(clampBarWidth('520'), 520);
   assert.equal(clampBarWidth('abc'), 410);

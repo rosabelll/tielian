@@ -2,6 +2,7 @@
 
 (() => {
   const api = window.tielian;
+  const viewApi = window.TIELIAN_BAR_VIEW;
   const bar = document.getElementById('bar');
   const input = document.getElementById('barInput');
   const chip = document.getElementById('statusChip');
@@ -14,50 +15,8 @@
   const ringIco = document.getElementById('ringIco');
   const ringVal = document.getElementById('ringVal');
 
-  const SKINS = ['liquid', 'fluent', 'minimal', 'vivid', 'gauge'];
-  const IDLE_SUB = '支持 B站 / 抖音 / 小红书 / 网易云';
-
-  const ICON_PATHS = {
-    idle: '<path d="M10.5 13.5a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M13.5 10.5a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
-    downloading: '<path d="M12 4v11m0 0l-4-4m4 4l4-4M5 19.5h14"/>',
-    pausing: '<path d="M9 5.5v13M15 5.5v13"/>',
-    queued: '<path d="M6.5 4.5h11M6.5 19.5h11M8 4.5c0 4.6 8 4.6 8 7.5s-8 2.9-8 7.5M16 4.5c0 4.6-8 4.6-8 7.5s8 2.9 8 7.5"/>',
-    cooling: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.6V12l3 2"/>',
-    error: '<path d="M12 4.6l8.4 15H3.6L12 4.6z"/><path d="M12 10v3.6"/><circle cx="12" cy="16.6" r=".7" fill="currentColor" stroke="none"/>',
-    done: '<path d="M5 12.6l4.4 4.4L19 7.4"/>',
-  };
-
-  function glyphMarkup(kind) {
-    const inner = ICON_PATHS[kind] || ICON_PATHS.idle;
-    return '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '</svg>';
-  }
-
-  function resolveKind(status) {
-    const kind = status && status.kind ? status.kind : 'idle';
-    if (kind === 'downloading' && status && status.paused) return 'pausing';
-    return kind;
-  }
-
-  function subTextFor(kind, detail) {
-    if (kind === 'idle') return IDLE_SUB;
-    if (kind === 'downloading') return detail || '';
-    if (kind === 'pausing') return detail || '已暂停';
-    if (kind === 'queued') return detail || '等待开始下载';
-    if (kind === 'cooling') return detail || '队列自动暂停';
-    if (kind === 'error') return detail || '点击打开面板查看';
-    if (kind === 'done') return detail || '已保存到本地';
-    return '';
-  }
-
-  function metaTextFor(kind, label, detail, percent) {
-    if (kind === 'downloading') return [label, detail].filter(Boolean).join(' · ');
-    if (kind === 'pausing') return '已暂停 · ' + percent + '%';
-    if (kind === 'queued') return [label, detail].filter(Boolean).join(' · ');
-    if (kind === 'cooling') return [label, detail].filter(Boolean).join(' · ');
-    if (kind === 'error') return ['失败', detail].filter(Boolean).join(' · ');
-    if (kind === 'done') return '已完成 · 100%';
-    return '';
-  }
+  const SKINS = viewApi.SKINS;
+  const glyphMarkup = viewApi.glyphMarkup;
 
   // Keep plain clicks completely free of charging feedback: the progress line
   // only starts after the button has been held for PRESS_DELAY_MS, and the
@@ -84,7 +43,6 @@
     lastClickAt: 0,
     lastHandledClipboard: { text: '', at: 0 },
     pulseTimer: null,
-    kickTimer: null,
     shownQueueCount: 0,
     audioCtx: null,
     update: null,
@@ -109,17 +67,13 @@
   }
 
   function placeholderText() {
-    return clickDownloadEnabled() ? '复制链接，单击这里下载' : '按 Ctrl+V 粘贴 B站 / 抖音 / 小红书 / 网易云链接…';
+    return viewApi.placeholderTextFor(state.settings);
   }
 
   function setTheme(theme) {
     const light = theme === 'light';
     document.body.classList.toggle('theme-light', light);
     document.body.classList.toggle('theme-dark', !light);
-  }
-
-  function statusLabel(status) {
-    return status && status.label ? String(status.label) : '';
   }
 
   function setSkin(value) {
@@ -136,140 +90,127 @@
     el.innerHTML = markup;
   }
 
-  function renderStatus() {
-    const status = state.status || { kind: 'idle', label: '' };
-    const local = state.dragging ? null : (state.localFlash && state.localFlash.until > Date.now() ? state.localFlash : null);
-    const actualKind = resolveKind(status);
-    const skinKind = state.dragging ? 'downloading' : actualKind;
-    let label = statusLabel(status);
-    const title = typeof status.title === 'string' ? status.title : '';
-    const detail = typeof status.detail === 'string' ? status.detail : '';
-    const percent = Math.max(0, Math.min(100, Math.round(Number(status.percent) || 0)));
-    const platform = status.platform === 'douyin' || status.platform === 'xiaohongshu' || status.platform === 'netease' ? status.platform : 'bilibili';
-    const queueCount = Math.max(0, Number(status.queueCount) || 0);
+  function writeAttr(el, key, value) {
+    const next = value === undefined || value === null ? '' : String(value);
+    if (el.dataset[key] !== next) el.dataset[key] = next;
+  }
 
-    if (state.dragging) {
-      label = '拖动中';
-    } else if (local) {
-      label = local.label || '';
+  function writeText(el, text) {
+    const next = text === undefined || text === null ? '' : String(text);
+    if (el.textContent !== next) el.textContent = next;
+  }
+
+  function writeHidden(el, hidden) {
+    const next = Boolean(hidden);
+    if (el.hidden !== next) el.hidden = next;
+  }
+
+  // 状态切换的整条轻弹 / 错误抖动统一用 data-anim 驱动：
+  // 动画本身交给 CSS 关键帧，结束时由 animationend 清掉属性，不再手写 setTimeout。
+  let animFrame = 0;
+  function triggerBarAnim(name) {
+    if (bar.dataset.anim === name) {
+      bar.dataset.anim = '';
+      if (animFrame) cancelAnimationFrame(animFrame);
+      animFrame = requestAnimationFrame(() => {
+        animFrame = 0;
+        bar.dataset.anim = name;
+      });
+      return;
     }
+    bar.dataset.anim = name;
+  }
 
-    const progress = skinKind === 'done' ? 100 : (skinKind === 'downloading' || skinKind === 'pausing' ? percent : 0);
+  function clearBarAnim(event) {
+    if (event && event.target !== bar) return;
+    const anim = bar.dataset.anim;
+    const expected = anim === 'kick' ? 'bar-spring-kick' : (anim === 'shake' ? 'bar-shake' : '');
+    if (!expected || !event || event.animationName === expected) bar.dataset.anim = '';
+  }
 
-    const previousKind = bar.dataset.kind || '';
-    const previousQueueCount = state.shownQueueCount || 0;
-    bar.dataset.kind = skinKind;
-    if (!state.dragging && previousKind && previousKind !== skinKind) {
-      springKickBar(skinKind);
+  function applyView(view) {
+    const prevState = bar.dataset.state || '';
+    writeAttr(bar, 'state', view.state);
+    if (view.kick) springKickBar(view.state);
+
+    writeAttr(bar, 'flash', view.flash);
+    writeAttr(bar, 'platform', view.platform);
+    writeAttr(bar, 'mode', view.input.mode);
+    if (bar.style.getPropertyValue('--p') !== String(view.progress)) {
+      bar.style.setProperty('--p', String(view.progress));
     }
-    bar.dataset.flash = local && local.kind ? String(local.kind) : '';
-    bar.dataset.chipKind = local && local.kind ? String(local.kind) : skinKind;
-    bar.dataset.platform = platform;
-    bar.style.setProperty('--p', String(progress));
 
     // Text pair (sub / meta) always describes the real task state; a transient
     // local flash only replaces the label shown in the right-hand chip.
-    const sub = subTextFor(actualKind, detail);
-    barSub.textContent = sub;
-    barSub.hidden = !sub;
+    writeText(barSub, view.sub);
+    writeHidden(barSub, !view.subShown);
+    writeText(barMeta, view.meta);
+    writeHidden(barMeta, !view.metaShown);
 
-    let meta = metaTextFor(actualKind, statusLabel(status), detail, percent);
-    if (state.dragging) meta = '';
-    barMeta.textContent = meta;
-    barMeta.hidden = !meta;
+    setMarkup(leadIco, '__m', view.leadIcon);
 
-    const downloading = actualKind === 'downloading' || actualKind === 'pausing';
-    const queueActive = downloading && queueCount > 0 && !state.dragging;
-    const glyphKind = downloading ? 'downloading' : actualKind;
-    setMarkup(leadIco, '__m', glyphMarkup(glyphKind));
-
-    // Right chip content depends on skin: Fluent and Liquid show a clean
-    // percentage while downloading and a Ctrl+V keycap while idle; Minimal
-    // swaps its meta readout for a bare percentage while a queue badge is
-    // shown; the others show the label from bar-status.
-    let chipText = label;
-    let chipStyle = '';
-    if (state.skin === 'fluent' || state.skin === 'liquid') {
-      if (actualKind === 'downloading' && !local) {
-        chipText = percent + '%';
-        chipStyle = 'pct';
-      } else if (actualKind === 'idle' && !local && !state.dragging) {
-        chipText = 'Ctrl+V';
-        chipStyle = 'kbd';
-      }
-    } else if (state.skin === 'minimal' && queueActive && !local) {
-      chipText = percent + '%';
-      chipStyle = 'pct';
-    }
-    const showChip = Boolean(chipText) && (state.skin === 'minimal'
-      ? queueActive && !local
-      : state.skin !== 'gauge');
-    chip.hidden = !showChip;
-    chip.textContent = showChip ? chipText : '';
-    chip.classList.toggle('is-pct', showChip && chipStyle === 'pct');
-    chip.classList.toggle('kbd', showChip && chipStyle === 'kbd');
+    writeHidden(chip, !view.chip.show);
+    writeText(chip, view.chip.text);
+    const chipClasses = chip.classList;
+    if (chipClasses.contains('is-pct') !== view.chip.isPct) chipClasses.toggle('is-pct', view.chip.isPct);
+    if (chipClasses.contains('kbd') !== view.chip.isKbd) chipClasses.toggle('kbd', view.chip.isKbd);
 
     // Queue badge: a fixed, always-visible hint whenever the current download
     // has more tasks waiting behind it. Clicking it opens the main panel.
-    const showQueue = queueActive;
-    queueBadge.hidden = !showQueue;
-    if (showQueue) {
-      queueCountEl.textContent = queueCount > 99 ? '99+' : String(queueCount);
-      const queueTip = `队列中还有 ${queueCount} 个任务，点击打开面板查看`;
-      queueBadge.title = queueTip;
-      queueBadge.setAttribute('aria-label', queueTip);
-      if (previousQueueCount > 0 && queueCount !== previousQueueCount) {
-        springBump(queueBadge);
-      }
-      state.shownQueueCount = queueCount;
+    writeHidden(queueBadge, !view.queue.show);
+    writeText(queueCountEl, view.queue.countText);
+    if (view.queue.show) {
+      if (queueBadge.title !== view.queue.tip) queueBadge.title = view.queue.tip;
+      if (queueBadge.getAttribute('aria-label') !== view.queue.tip) queueBadge.setAttribute('aria-label', view.queue.tip);
+      if (view.queue.bump) springBump(queueBadge);
+      state.shownQueueCount = view.queue.count;
     } else {
-      queueCountEl.textContent = '';
       state.shownQueueCount = 0;
     }
 
-    // Gauge ring: percent while downloading/pausing, countdown while cooling,
-    // otherwise the state glyph.
-    let ringValue = '';
-    let ringGlyphKind = '';
-    if (actualKind === 'downloading' || actualKind === 'pausing') {
-      ringValue = String(percent);
-    } else if (actualKind === 'cooling') {
-      ringValue = status.label ? String(status.label) : '';
-      if (!ringValue) ringGlyphKind = 'cooling';
-    } else {
-      ringGlyphKind = actualKind;
-    }
-    ringVal.textContent = ringValue;
-    ringVal.hidden = !ringValue;
-    setMarkup(ringIco, '__m', ringGlyphKind ? glyphMarkup(ringGlyphKind) : '');
-    ringIco.hidden = !ringGlyphKind;
+    writeText(ringVal, view.ring.value);
+    writeHidden(ringVal, !view.ring.valueShown);
+    setMarkup(ringIco, '__m', view.ring.glyphIcon);
+    writeHidden(ringIco, !view.ring.glyphShown);
 
     // Show the video title in the bar while a task is being resolved or while
     // the completion flash is visible; otherwise fall back to the editable
     // input so links can still be pasted with Ctrl+V.
-    const taskTitle = title || '';
-    const titleText = state.inputDirty ? '' : taskTitle;
-    if (!state.inputDirty) {
-      if (input.value !== titleText) input.value = titleText;
-    }
-    bar.dataset.mode = titleText ? 'title' : (state.inputDirty ? 'edit' : 'idle');
-    input.placeholder = placeholderText();
-    bar.title = state.inputDirty
-      ? ''
-      : [title, detail].filter(Boolean).join(' · ');
+    if (!state.inputDirty && input.value !== view.input.value) input.value = view.input.value;
+    if (input.placeholder !== view.input.placeholder) input.placeholder = view.input.placeholder;
+    if (bar.title !== view.input.titleAttr) bar.title = view.input.titleAttr;
+  }
+
+  function renderStatus() {
+    const status = state.status || { kind: 'idle', label: '' };
+    const local = state.dragging ? null : (state.localFlash && state.localFlash.until > Date.now() ? state.localFlash : null);
+    const view = viewApi.computeBarView({
+      status,
+      settings: state.settings,
+      skin: state.skin,
+      localFlash: local,
+      dragging: state.dragging,
+      inputDirty: state.inputDirty,
+      previousState: bar.dataset.state || '',
+      previousQueueCount: state.shownQueueCount || 0,
+    });
+    applyView(view);
+  }
+
+  // 下载进度时主进程会连续推多条状态：同一帧内只渲染一次。
+  let renderQueued = false;
+  function scheduleRender() {
+    if (renderQueued) return;
+    renderQueued = true;
+    requestAnimationFrame(() => {
+      renderQueued = false;
+      renderStatus();
+    });
   }
 
   function springKickBar(kind) {
     if (!['downloading', 'done', 'error'].includes(kind)) return;
-    bar.classList.remove('spring-kick');
-    // force reflow so the spring animation replays on rapid state changes
-    void bar.offsetWidth;
-    bar.classList.add('spring-kick');
-    if (state.kickTimer) clearTimeout(state.kickTimer);
-    state.kickTimer = setTimeout(() => {
-      state.kickTimer = null;
-      bar.classList.remove('spring-kick');
-    }, 500);
+    triggerBarAnim('kick');
   }
 
   function springBump(el) {
@@ -309,11 +250,7 @@
   }
 
   function shake() {
-    bar.classList.remove('shake');
-    // force reflow so the animation can replay
-    void bar.offsetWidth;
-    bar.classList.add('shake');
-    setTimeout(() => bar.classList.remove('shake'), 340);
+    triggerBarAnim('shake');
   }
 
   function clearInput() {
@@ -701,8 +638,9 @@
         playCompleteChime();
         pulseDot();
       }
-      renderStatus();
+      scheduleRender();
     });
+    bar.addEventListener('animationend', clearBarAnim);
     api.onBarTheme((theme) => setTheme(theme));
     api.onBarDragFinished(() => finishDragUi());
     api.onUpdateState((update) => {

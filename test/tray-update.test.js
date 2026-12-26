@@ -19,7 +19,7 @@ test('托盘右键菜单提供直达设置的选项且按习惯排序、不再�
   }
   assert.ok(!fn.includes('updateMenuItems'), '托盘菜单不应再出现检查更新项');
   assert.ok(!fn.includes('检查更新'), '托盘菜单不应再出现检查更新项');
-  assert.match(main, /function openSettingsWindow\(trigger = 'settings'\) \{[\s\S]*?webContents\.send\('ui:open-settings'\)/);
+  assert.match(main, /function openSettingsWindow\(trigger = 'settings'\) \{[\s\S]*?sendToMainWindow\('ui:open-settings'\)/);
 });
 
 test('更新仓库为内置只读展示，不能从设置页或设置补丁修改', () => {

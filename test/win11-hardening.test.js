@@ -26,15 +26,22 @@ test('启动日志写明系统版本、内核构建号与 Electron 版本', () =
 });
 
 test('系统弹层检测兜底：Win11 新壳层进程与 XAML 类名都按弹层处理', () => {
-  const src = read('build_tools/sysprobe.py');
-  assert.match(src, /kernel32\.QueryFullProcessImageNameW/, '应通过进程映像名识别前台窗口所属程序');
+  const src = read('build_tools/sysprobe/main.go');
+  assert.match(src, /pQueryFullProcessImageNameW/, '应通过进程映像名识别前台窗口所属程序');
   for (const name of ['startmenuexperiencehost.exe', 'searchhost.exe', 'searchapp.exe', 'shellexperiencehost.exe']) {
     assert.ok(src.includes(`"${name}"`), `弹层进程表应包含 ${name}`);
   }
-  assert.match(src, /cls\.startswith\("Xaml"\) or cls\.startswith\("Windows\.UI\."\)/, '类名以 Xaml / Windows.UI. 开头也视作系统弹层');
-  assert.match(src, /if proc in POPUP_PROCESS_NAMES:\s*\n\s*return True/, '壳层进程应判定为弹层');
-  assert.match(src, /if proc == "explorer\.exe":\s*\n\s*return True/, 'explorer 承载的托盘展开/任务栏菜单应判定为弹层');
-  assert.match(src, /NORMAL_EXPLORER_CLASSES = \{[\s\S]*?"CabinetWClass"[\s\S]*?"Shell_TrayWnd"/, '普通资源管理器窗口与任务栏本身不能被误判为弹层');
+  assert.match(src, /strings\.HasPrefix\(cls, "Xaml"\) \|\| strings\.HasPrefix\(cls, "Windows\.UI\."\)/, '类名以 Xaml / Windows.UI. 开头也视作系统弹层');
+  assert.match(src, /if popupProcessNames\[proc\] \{\s*return true/, '壳层进程应判定为弹层');
+  assert.match(src, /if proc == "explorer\.exe" \{\s*return true/, 'explorer 承载的托盘展开/任务栏菜单应判定为弹层');
+  assert.match(src, /normalExplorerClasses = map\[string\]bool\{[\s\S]*?"CabinetWClass"[\s\S]*?"Shell_TrayWnd"/, '普通资源管理器窗口与任务栏本身不能被误判为弹层');
+});
+
+test('全屏检测：保留标题样式但覆盖整个显示器的窗口（如剪映全屏预览）也按全屏处理', () => {
+  const src = read('build_tools/sysprobe/main.go');
+  assert.match(src, /if taskbarAutohide\(\) \{\s*return shellStateIsFullscreen\(shellFullscreenState\(\)\)/);
+  assert.match(src, /\(l <= ml\+1 && t <= mt\+1 && rr >= mr-1 && b >= mb-1\)/);
+  assert.match(src, /func otherProcessWindowFullscreen/);
 });
 
 test('随程序分发的 sysprobe 可执行程序支持壳层弹层检测字段', () => {

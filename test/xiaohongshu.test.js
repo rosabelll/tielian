@@ -39,6 +39,7 @@ const preloadSource = readSrc('preload.js');
 const rendererSource = readSrc('renderer.js');
 const indexHtml = readSrc('index.html');
 const barRendererSource = readSrc('bar-renderer.js');
+const barViewSource = readSrc('bar-view.js');
 const barCss = readSrc('bar.css');
 const stylesCss = readSrc('styles.css');
 
@@ -451,8 +452,8 @@ test('小红书登录流程与界面接入：隐藏窗口取码、IPC、三平�
   assert.match(stylesCss, /\.platform-badge\.xiaohongshu\s*\{[^}]*#ff2442/);
   assert.match(stylesCss, /\.account-logo\.xiaohongshu\s*\{/);
   assert.match(barCss, /\.bar\[data-platform="xiaohongshu"\]\s*\{[^}]*--plat: #ff2442/);
-  assert.match(barRendererSource, /status\.platform === 'douyin' \|\| status\.platform === 'xiaohongshu' \|\| status\.platform === 'netease'/);
-  assert.match(barRendererSource, /支持 B站 \/ 抖音 \/ 小红书 \/ 网易云/);
+  assert.match(barViewSource, /PLATFORMS = \['bilibili', 'douyin', 'xiaohongshu', 'netease'\]/);
+  assert.match(barViewSource, /支持 B站 \/ 抖音 \/ 小红书 \/ 网易云/);
 
   const status = computeBarStatus({
     tasks: [{ status: 'downloading', progress: 42, title: '小红书视频', quality: '1080p', platform: 'xiaohongshu' }],
