@@ -1,0 +1,78 @@
+{
+  "name": "tielian",
+  "productName": "贴链一下",
+  "version": "0.5.2",
+  "description": "常驻 Windows 任务栏的 B站 / 抖音 / 小红书 / 网易云音乐保存工具",
+  "main": "src/main.js",
+  "author": "rosabelll",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "node scripts/start-dev.js",
+    "test": "node --test test/*.test.js",
+    "dist": "electron-builder --win portable --x64 -c.electronDist=node_modules/electron/dist",
+    "dist:dir": "electron-builder --win dir --x64 -c.electronDist=node_modules/electron/dist",
+    "make-update": "node scripts/make-update.js",
+    "dist:nsis": "electron-builder --win nsis --x64 -c.electronDist=node_modules/electron/dist"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "local.tielian.desktop",
+    "productName": "贴链一下",
+    "compression": "maximum",
+    "asar": true,
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "bin",
+        "to": "bin",
+        "filter": [
+          "yt-dlp.exe",
+          "ffmpeg.exe",
+          "ffprobe.exe",
+          "sysprobe/**/*"
+        ]
+      }
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "artifactName": "TieLian-Setup-${version}.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "贴链一下",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "dependencies": {
+    "adm-zip": "^0.5.16",
+    "qrcode": "^1.5.4"
+  },
+  "updateBase": "0.5.1",
+  "updateRepo": "rosabelll/tielian"
+}

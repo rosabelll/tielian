@@ -1,0 +1,508 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>贴链一下</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-logo" src="../assets/icon.png" alt="" draggable="false">
+        <div class="brand-copy">
+          <div class="brand-name">贴链一下</div>
+          <div class="brand-sub">B站 · 抖音 · 小红书 · 网易云音乐保存</div>
+        </div>
+      </div>
+      <div class="window-actions">
+        <button class="window-btn pin-btn active" id="pinBtn" type="button" title="窗口置顶：已固定（点击取消）" aria-label="窗口置顶" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.3 4.8h5.4l-.75 4.1 2.55 2.6v1.3h-9v-1.3l2.55-2.6-.75-4.1Z"/><path d="M12 12.8v6.4"/></svg>
+        </button>
+        <button class="window-btn" id="settingsBtn" type="button" title="设置" aria-label="设置">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z"/><path d="M19.4 13.5a7.8 7.8 0 0 0 .05-3l1.8-1.4-2-3.4-2.2.85a8.2 8.2 0 0 0-2.6-1.5L14.1 2.6h-4l-.35 2.45a8.2 8.2 0 0 0-2.6 1.5L4.9 5.7 2.95 9.1l1.8 1.4a7.8 7.8 0 0 0 0 3l-1.8 1.4 2 3.4 2.2-.85a8.2 8.2 0 0 0 2.6 1.5l.35 2.45h4l.35-2.45a8.2 8.2 0 0 0 2.6-1.5l2.25.85 2-3.4-1.9-1.4Z"/></svg>
+        </button>
+        <button class="window-btn close-btn" id="closeBtn" type="button" title="隐藏到托盘（Esc）" aria-label="隐藏到托盘">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="content">
+      <div class="update-banner" id="updateBanner" hidden>
+        <span class="update-banner-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg>
+        </span>
+        <div class="update-banner-copy">
+          <strong id="updateBannerTitle"></strong>
+          <span id="updateBannerNotes"></span>
+        </div>
+        <button class="update-banner-btn" id="updateActionBtn" type="button">立即更新</button>
+        <button class="update-banner-close" id="updateDismissBtn" type="button" title="稍后再说" aria-label="稍后再说">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>
+        </button>
+        <div class="update-banner-progress" id="updateBannerProgress" hidden><span id="updateBannerProgressBar"></span></div>
+      </div>
+
+      <section class="search-section">
+        <div class="search-box" id="searchBox">
+          <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.6 13.4a3.8 3.8 0 0 0 5.4 0l2.5-2.5a3.8 3.8 0 0 0-5.4-5.4L11.8 6.8"/><path d="M13.4 10.6a3.8 3.8 0 0 0-5.4 0l-2.5 2.5a3.8 3.8 0 1 0 5.4 5.4l1.3-1.3"/></svg>
+          <input id="urlInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="粘贴 B站 / 抖音 / 小红书 / 网易云音乐链接…" aria-label="视频或音乐链接">
+          <button class="clear-btn" id="clearBtn" type="button" title="清空" aria-label="清空" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 8 8 8M16 8l-8 8"/></svg>
+          </button>
+          <button class="paste-btn" id="pasteBtn" type="button">粘贴</button>
+        </div>
+        <div class="search-hint" id="searchHint">
+          <span id="searchHintText">复制分享链接后，直接按 Ctrl+V 粘贴</span>
+          <button class="hint-action" id="hintClipboardBtn" type="button" hidden>一键保存</button>
+        </div>
+      </section>
+
+      <section class="preview" id="preview" aria-live="polite"></section>
+
+      <section class="action-row">
+        <label class="quality-box" title="默认清晰度">
+          <span class="quality-label">清晰度</span>
+          <select id="qualitySelect" aria-label="清晰度">
+            <option value="best">最高画质</option>
+            <option value="1080p">1080P 优先</option>
+            <option value="720p">720P 优先</option>
+            <option value="480p">480P 省流</option>
+          </select>
+          <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+        </label>
+        <button class="add-btn" id="addBtn" type="button" disabled>
+          <span id="addBtnText">保存到本地</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></svg>
+        </button>
+      </section>
+
+      <button class="path-row" id="openDirBtn" type="button" title="打开下载文件夹">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h3.2l1.8 2h7A2.5 2.5 0 0 1 20.5 9.5v8A2.5 2.5 0 0 1 18 20H6a2.5 2.5 0 0 1-2.5-2.5v-10Z"/></svg>
+        <span class="path-prefix">保存到</span>
+        <span class="path-value" id="pathLabel"></span>
+      </button>
+
+      <div class="queue-banner" id="queueBanner" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v4.6m0 3v.1"/><path d="M10.3 4.9 3.2 17.2A2 2 0 0 0 4.9 20h14.2a2 2 0 0 0 1.7-2.8L13.7 4.9a2 2 0 0 0-3.4 0Z"/></svg>
+        <span id="queueBannerText"></span>
+      </div>
+
+      <section class="tasks-section">
+        <div class="tabs" role="tablist" aria-label="任务列表">
+          <button class="tab active" id="tabActive" type="button" role="tab" aria-selected="true" data-tab="active">
+            下载任务 <span class="tab-count" id="activeCount">0</span>
+          </button>
+          <button class="tab" id="tabDone" type="button" role="tab" aria-selected="false" data-tab="done">
+            已完成 <span class="tab-count" id="doneCount">0</span>
+          </button>
+        </div>
+        <div class="task-list" id="taskList" role="tabpanel"></div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span class="privacy-note">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.5"/><path d="M8.5 10V7.5a3.5 3.5 0 0 1 7 0V10"/></svg>
+        本地保存 · 不上传视频
+      </span>
+      <span id="versionLabel">v0.1.0</span>
+    </footer>
+
+    <div class="settings-overlay" id="settingsOverlay" aria-hidden="true">
+      <section class="settings-sheet" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+        <header class="settings-head">
+          <div class="settings-title-wrap">
+            <button class="window-btn settings-back-btn" id="settingsBackBtn" type="button" title="返回主页面（Esc）" aria-label="返回主页面">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6 8.5 12l6 6"/></svg>
+            </button>
+            <div class="settings-badge">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z"/><path d="M19.4 13.5a7.8 7.8 0 0 0 .05-3l1.8-1.4-2-3.4-2.2.85a8.2 8.2 0 0 0-2.6-1.5L14.1 2.6h-4l-.35 2.45a8.2 8.2 0 0 0-2.6 1.5L4.9 5.7 2.95 9.1l1.8 1.4a7.8 7.8 0 0 0 0 3l-1.8 1.4 2 3.4 2.2-.85a8.2 8.2 0 0 0 2.6 1.5l.35 2.45h4l.35-2.45a8.2 8.2 0 0 0 2.6-1.5l2.25.85 2-3.4-1.9-1.4Z"/></svg>
+            </div>
+            <div>
+              <h2 id="settingsTitle">设置</h2>
+              <p>修改后自动保存</p>
+            </div>
+          </div>
+          <button class="window-btn" id="settingsCloseBtn" type="button" title="隐藏到托盘" aria-label="隐藏到托盘">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>
+          </button>
+        </header>
+
+        <div class="settings-body">
+          <div class="setting-group">
+            <div class="field-box tutorial-box">
+              <div class="tutorial-box-copy">
+                <strong>使用教程</strong>
+                <span>4 个动画演示，快速了解常用操作</span>
+              </div>
+              <button class="soft-btn tutorial-open-btn" id="openTutorialBtn" type="button">查看教程</button>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label">视频保存位置</div>
+            <div class="field-box">
+              <span class="field-path" id="settingsDirLabel"></span>
+              <button class="soft-btn" id="chooseDirBtn" type="button">更改</button>
+            </div>
+            <p class="field-help">下载完成的视频会统一保存在这个文件夹，可随时更换。</p>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label">默认清晰度</div>
+            <div class="field-box select-field">
+              <select id="settingsQuality">
+                <option value="best">最高画质</option>
+                <option value="1080p">1080P 优先</option>
+                <option value="720p">720P 优先</option>
+                <option value="480p">480P 省流</option>
+              </select>
+              <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+            </div>
+            <p class="field-help">更高清晰度通常需要平台登录态；如果超出当前权限，会自动回退到可用画质。</p>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label">下载节奏 · 防风控</div>
+            <div class="field-box select-field">
+              <select id="settingsInterval" aria-label="任务间隔">
+                <option value="0">不等待（最快）</option>
+                <option value="2">间隔 2 秒</option>
+                <option value="3">间隔 3 秒（推荐）</option>
+                <option value="5">间隔 5 秒</option>
+                <option value="10">间隔 10 秒</option>
+                <option value="30">间隔 30 秒</option>
+              </select>
+              <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+            </div>
+            <div class="field-box switch-box risk-cooldown-box">
+              <div class="switch-copy">
+                <strong>触发风控时自动冷却</strong>
+                <span>遇到限流 / 验证提示（-412、-799、429 等）时，队列自动暂停 5 分钟</span>
+              </div>
+              <label class="switch" title="触发风控自动冷却">
+                <input type="checkbox" id="riskCooldownToggle">
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+              </label>
+            </div>
+            <p class="field-help">每个视频下载完成后先等几秒再开始下一个，批量下载更稳；软件始终一次只下载一个任务。</p>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label">粘贴行为</div>
+            <div class="field-box switch-box">
+              <div class="switch-copy">
+                <strong>粘贴后自动开始下载</strong>
+                <span>关闭后先预览标题和封面，再由你确认保存</span>
+              </div>
+              <label class="switch" title="粘贴后自动开始下载">
+                <input type="checkbox" id="autoDownloadToggle">
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+              </label>
+            </div>
+            <p class="field-help">开启后，手动粘贴或按 Ctrl+V 会直接加入下载队列；打开面板时从剪贴板自动填入的链接仍会先预览，不会自动下载。</p>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label">面板弹出位置</div>
+            <div class="field-box select-field">
+              <select id="settingsDisplay" aria-label="弹出显示器">
+                <option value="auto">跟随鼠标所在的显示器</option>
+                <option value="primary">主显示器</option>
+              </select>
+              <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+            </div>
+            <p class="field-help">多显示器时，可以让面板固定在指定显示器的右下角弹出；显示器拔掉后会自动回到备用屏幕。</p>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label">任务栏输入条</div>
+            <div class="bar-skin-grid" id="barSkinGrid" role="radiogroup" aria-label="输入条外观">
+              <button type="button" class="skin-opt" data-skin="liquid" role="radio" aria-checked="false">
+                <span class="skin-pv pv-liquid"><i class="pv-fill"></i><b class="pv-line"></b><em class="pv-chip"></em></span>
+                <span class="skin-name">液态胶囊<small>默认</small></span>
+              </button>
+              <button type="button" class="skin-opt" data-skin="fluent" role="radio" aria-checked="false">
+                <span class="skin-pv pv-fluent"><b class="pv-ico"></b><span class="pv-col"><b class="pv-line"></b><b class="pv-sub"></b></span><em class="pv-pct"></em><i class="pv-track"></i></span>
+                <span class="skin-name">Fluent 云母</span>
+              </button>
+              <button type="button" class="skin-opt" data-skin="minimal" role="radio" aria-checked="false">
+                <span class="skin-pv pv-minimal"><b class="pv-dot"></b><b class="pv-line"></b><em class="pv-meta"></em><i class="pv-track"></i></span>
+                <span class="skin-name">极简线条</span>
+              </button>
+              <button type="button" class="skin-opt" data-skin="vivid" role="radio" aria-checked="false">
+                <span class="skin-pv pv-vivid"><b class="pv-badge"></b><b class="pv-line"></b><em class="pv-chip"></em><i class="pv-track"></i></span>
+                <span class="skin-name">灵动双色</span>
+              </button>
+              <button type="button" class="skin-opt" data-skin="gauge" role="radio" aria-checked="false">
+                <span class="skin-pv pv-gauge"><span class="pv-col"><b class="pv-line"></b><b class="pv-sub"></b></span><em class="pv-ring"></em></span>
+                <span class="skin-name">仪表环</span>
+              </button>
+            </div>
+            <p class="field-help">输入条外观会立即生效并记住选择，默认是「液态胶囊」；每套外观都支持单击下载、Ctrl+V 粘贴与长按拖动。</p>
+            <div class="field-box select-field">
+              <select id="settingsBarDisplay" aria-label="输入条显示器">
+                <option value="">自动（主屏任务栏右侧）</option>
+              </select>
+              <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+            </div>
+            <div class="field-box switch-box risk-cooldown-box">
+              <div class="switch-copy">
+                <strong>单击输入条自动下载</strong>
+                <span>复制链接后单击输入条，自动识别剪贴板并开始下载；关闭后单击只聚焦输入框，再用 Ctrl+V 粘贴</span>
+              </div>
+              <label class="switch" title="单击输入条自动下载">
+                <input type="checkbox" id="barClickToggle">
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+              </label>
+            </div>
+            <div class="field-box range-box">
+              <div class="range-head">
+                <strong>输入条宽度</strong>
+                <span class="range-value" id="settingsBarWidthValue">410 px</span>
+              </div>
+              <input type="range" id="settingsBarWidth" min="300" max="640" step="10" value="410" aria-label="输入条宽度">
+            </div>
+            <div class="field-box switch-box risk-cooldown-box">
+              <div class="switch-copy">
+                <strong>下载完成提示音</strong>
+                <span>下载完成时播放柔和提示音，同时左侧状态点变绿并显示对勾</span>
+              </div>
+              <label class="switch" title="下载完成提示音">
+                <input type="checkbox" id="barSoundToggle">
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+              </label>
+            </div>
+            <p class="field-help">输入条贴在所选显示器的任务栏上：复制链接后单击输入条可直接下载，也支持 Ctrl+V 粘贴；长按左键约 0.95 秒可拖动位置（可跨屏），右键可切换显示器或打开面板；全屏播放时自动隐藏。宽度可调范围 300–640 px。</p>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label">窗口置顶</div>
+            <div class="field-box switch-box">
+              <div class="switch-copy">
+                <strong>窗口始终置顶</strong>
+                <span>连续粘贴多个链接时，面板不会被其他窗口遮挡</span>
+              </div>
+              <label class="switch" title="窗口始终置顶">
+                <input type="checkbox" id="pinOnTopToggle">
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+              </label>
+            </div>
+            <p class="field-help">也可以直接点击右上角的图钉按钮快速切换。</p>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label">全局快捷键</div>
+            <div class="field-box hotkey-box">
+              <span class="hotkey-display" id="hotkeyDisplay">未设置</span>
+              <button class="soft-btn" id="hotkeyEditBtn" type="button">修改</button>
+            </div>
+            <p class="field-help" id="hotkeyHelp">在任意窗口按下快捷键即可唤起面板。点击「修改」后按下新的组合键；Backspace 清除，Esc 取消。</p>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label">账号登录 <span class="label-tag">推荐</span></div>
+            <div class="account-list" id="accountList">
+              <div class="account-row" data-platform="bilibili">
+                <span class="account-logo bilibili">B</span>
+                <div class="account-copy">
+                  <strong class="account-name" id="bilibiliName">B站 · 未登录</strong>
+                  <span class="account-desc" id="bilibiliDesc">扫码登录后下载更高画质</span>
+                </div>
+                <button class="account-btn" id="bilibiliLoginBtn" type="button">扫码登录</button>
+              </div>
+              <div class="account-row" data-platform="douyin">
+                <span class="account-logo douyin">抖</span>
+                <div class="account-copy">
+                  <strong class="account-name" id="douyinName">抖音 · 未登录</strong>
+                  <span class="account-desc" id="douyinDesc">扫码登录后下载更高画质</span>
+                </div>
+                <button class="account-btn" id="douyinLoginBtn" type="button">扫码登录</button>
+              </div>
+              <div class="account-row" data-platform="xiaohongshu">
+                <span class="account-logo xiaohongshu">红</span>
+                <div class="account-copy">
+                  <strong class="account-name" id="xiaohongshuName">小红书 · 未登录</strong>
+                  <span class="account-desc" id="xiaohongshuDesc">扫码登录后下载更高画质</span>
+                </div>
+                <button class="account-btn" id="xiaohongshuLoginBtn" type="button">扫码登录</button>
+              </div>
+              <div class="account-row" data-platform="netease">
+                <span class="account-logo netease">云</span>
+                <div class="account-copy">
+                  <strong class="account-name" id="neteaseName">网易云音乐 · 未登录</strong>
+                  <span class="account-desc" id="neteaseDesc">扫码登录后可下载会员歌曲与无损音质</span>
+                </div>
+                <button class="account-btn" id="neteaseLoginBtn" type="button">扫码登录</button>
+              </div>
+            </div>
+            <p class="field-help">用手机 App 扫码登录一次，账号信息只保存在本机，之后下载自动带上登录态，不用每次重新登录。</p>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label">登录状态来源</div>
+            <div class="field-box select-field">
+              <select id="settingsCookies">
+                <option value="account">扫码登录的账号（推荐）</option>
+                <option value="none">不读取（仅公开视频）</option>
+                <option value="edge">Microsoft Edge 登录态</option>
+                <option value="chrome">Google Chrome 登录态</option>
+                <option value="firefox">Mozilla Firefox 登录态</option>
+                <option value="file">cookies.txt 文件</option>
+              </select>
+              <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+            </div>
+            <div class="cookie-file-row" id="cookieFileRow" hidden>
+              <span class="field-path" id="cookieFileLabel"></span>
+              <button class="soft-btn" id="chooseCookieBtn" type="button">选择文件</button>
+            </div>
+            <p class="field-help">默认使用上面扫码登录的账号。部分高清或会员视频需要登录才能保存，超出账号权限时会自动回退到可用画质。也可以改用浏览器登录态或导入 cookies.txt；登录信息只在本机使用，不会上传。</p>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label">软件更新 <span class="label-tag">GitHub Releases</span></div>
+            <div class="field-box update-version-box">
+              <span class="field-path">当前版本 <strong id="settingsVersionLabel">v0.5.1</strong></span>
+              <span class="update-state-text" id="updateStatusText">尚未检查</span>
+            </div>
+            <div class="field-box repo-box" title="更新仓库由软件内置，不能修改">
+              <span class="field-path" id="settingsUpdateRepoLabel">—</span>
+              <span class="label-tag repo-badge">内置</span>
+            </div>
+            <div class="field-box switch-box">
+              <div class="switch-copy">
+                <strong>自动检查更新</strong>
+                <span>启动后和每隔 6 小时检查一次；只替换程序文件，保留设置、登录态和任务</span>
+              </div>
+              <label class="switch" title="自动检查更新">
+                <input type="checkbox" id="autoUpdateToggle">
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+              </label>
+            </div>
+            <div class="field-box update-action-box">
+              <span class="field-help inline-help" id="updateHelp">更新源随软件内置，只读展示，不能修改，避免误改后收不到更新。</span>
+              <button class="soft-btn update-check-btn" id="checkUpdateBtn" type="button">检查更新</button>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label">启动与驻留</div>
+            <div class="field-box switch-box">
+              <div class="switch-copy">
+                <strong>登录 Windows 后自动启动</strong>
+                <span>启动后常驻系统托盘，等待粘贴链接</span>
+              </div>
+              <label class="switch" id="autoStartSwitch" title="开机自动启动">
+                <input type="checkbox" id="autoStartToggle">
+                <span class="switch-track"><span class="switch-thumb"></span></span>
+              </label>
+            </div>
+            <p class="field-help" id="autoStartHelp">如果使用便携版，需要把程序放在一个固定位置再开启。</p>
+          </div>
+
+          <div class="about-note">
+            <strong>小提示</strong>
+            <p>关闭窗口不会退出程序，它仍会留在系统托盘里继续下载。需要彻底退出时，请右键点击托盘图标选择「退出贴链一下」。</p>
+          </div>
+        </div>
+
+        <footer class="settings-foot">
+          <span class="settings-engine">yt-dlp 2026.12.12 · FFmpeg 9.0.2</span>
+          <button class="done-btn" id="settingsDoneBtn" type="button">完成</button>
+        </footer>
+      </section>
+    </div>
+
+    <div class="login-overlay" id="loginOverlay" aria-hidden="true">
+      <section class="login-sheet" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
+        <header class="login-head">
+          <div class="login-title-wrap">
+            <span class="account-logo bilibili" id="loginLogo">B</span>
+            <div>
+              <h3 id="loginTitle">B站 扫码登录</h3>
+              <p id="loginSub">扫码登录一次，下载自动使用</p>
+            </div>
+          </div>
+          <button class="window-btn" id="loginCloseBtn" type="button" title="关闭" aria-label="关闭扫码登录">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>
+          </button>
+        </header>
+        <div class="login-stage" id="loginStage">
+          <img class="login-qr" id="loginQr" alt="登录二维码" draggable="false" hidden>
+          <div class="login-spinner" id="loginSpinner" aria-hidden="true"><span></span></div>
+          <div class="login-mask" id="loginMask" hidden>
+            <strong id="loginMaskText">二维码已过期</strong>
+            <button class="soft-btn" id="loginRefreshBtn" type="button">刷新二维码</button>
+          </div>
+        </div>
+        <div class="login-status" id="loginStatus" role="status" aria-live="polite">
+          <span class="status-dot"></span>
+          <span id="loginStatusText">正在获取二维码…</span>
+        </div>
+        <p class="login-tip" id="loginTip">打开「哔哩哔哩」App → 右上角「扫一扫」</p>
+      </section>
+    </div>
+
+    <div class="changelog-overlay" id="changelogOverlay" aria-hidden="true">
+      <section class="changelog-sheet" role="dialog" aria-modal="true" aria-labelledby="changelogTitle">
+        <div class="changelog-head">
+          <span class="changelog-badge" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 3.5 14.2 9l5.8.5-4.4 3.8 1.3 5.7L12 16l-4.9 3 1.3-5.7L4 9.5 9.8 9 12 3.5Z"/></svg>
+          </span>
+          <div class="changelog-heading">
+            <h3 id="changelogTitle">本次更新内容</h3>
+            <p id="changelogVersion">v0.5.1</p>
+          </div>
+        </div>
+        <ul class="changelog-list" id="changelogList"></ul>
+        <button class="changelog-ok-btn" id="changelogOkBtn" type="button">我知道了</button>
+      </section>
+    </div>
+
+    <div class="tutorial-overlay" id="tutorialOverlay" aria-hidden="true">
+      <section class="tutorial-sheet" role="dialog" aria-modal="true" aria-labelledby="tutorialTitle">
+        <header class="tutorial-head">
+          <div class="tutorial-title-wrap">
+            <span class="tutorial-badge" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M4 5.6A2.6 2.6 0 0 1 6.6 3H11v16.5H6.6A2.6 2.6 0 0 0 4 22V5.6Z"/><path d="M20 5.6A2.6 2.6 0 0 0 17.4 3H13v16.5h4.4A2.6 2.6 0 0 1 20 22V5.6Z"/><path d="m14.6 9.4 3.6 2.5-3.6 2.5V9.4Z"/></svg>
+            </span>
+            <div>
+              <h3 id="tutorialTitle">使用教程</h3>
+              <p>4 个动画，快速了解常用操作</p>
+            </div>
+          </div>
+          <button class="window-btn" id="tutorialCloseBtn" type="button" title="关闭教程" aria-label="关闭教程">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>
+          </button>
+        </header>
+        <div class="tutorial-tabs" id="tutorialTabs" role="tablist" aria-label="教程目录"></div>
+        <div class="tutorial-stage">
+          <img class="tutorial-gif" id="tutorialImage" alt="" draggable="false">
+          <button class="tutorial-replay" id="tutorialReplayBtn" type="button" title="重播动画" aria-label="重播动画">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5V9H9"/></svg>
+          </button>
+        </div>
+        <div class="tutorial-copy">
+          <h4 id="tutorialStepTitle"></h4>
+          <p id="tutorialStepDesc"></p>
+        </div>
+        <footer class="tutorial-foot">
+          <button class="soft-btn tutorial-nav-btn" id="tutorialPrevBtn" type="button">上一步</button>
+          <span class="tutorial-counter" id="tutorialCounter">1 / 4</span>
+          <button class="tutorial-next-btn" id="tutorialNextBtn" type="button">下一步</button>
+        </footer>
+      </section>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="shared-constants.js"></script>
+  <script src="tutorials.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+# 依赖
+node_modules/
+
+# 打包产物与更新包
+dist/
+dist-update/
+release/
+release-*/
+
+# 本地运行数据（设置、登录态、任务记录、下载文件、日志）
+data/
+downloads/
+*.log
+
+# 打包用二进制与第三方运行时（体积大，第三方许可；不随源码分发）
+bin/
+vendor/
+
+# 本地开发目录
+开发版/
+build/*
+!build/tutorial-gifs/
+build/tutorial-gifs/frames/
+build/tutorial-gifs/preview/
+build_tools/__pycache__/
+ui-lab/
+.workbuddy/
+
+# 本机文件
+*.lnk
+*.miora

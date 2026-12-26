@@ -1,0 +1,70 @@
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+function on(channel, callback) {
+  if (typeof callback !== 'function') return () => {};
+  const listener = (_event, payload) => callback(payload);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
+contextBridge.exposeInMainWorld('tielian', {
+  bootstrap: () => ipcRenderer.invoke('app:bootstrap'),
+  ackChangelog: () => ipcRenderer.invoke('app:ack-changelog'),
+  ackTutorial: () => ipcRenderer.invoke('app:ack-tutorial'),
+  inspect: (text) => ipcRenderer.invoke('link:inspect', text),
+  parseLink: (text) => ipcRenderer.invoke('link:parse', text),
+  parseAllLinks: (text) => ipcRenderer.invoke('link:parse-all', text),
+  barBootstrap: () => ipcRenderer.invoke('bar:bootstrap'),
+  barOpenPanel: () => ipcRenderer.invoke('bar:panel-open'),
+  barOpenPanelWithText: (text) => ipcRenderer.invoke('bar:panel-open-text', text),
+  barContextMenu: () => ipcRenderer.invoke('bar:context-menu'),
+  barDragStart: (payload) => ipcRenderer.invoke('bar:drag-start', payload),
+  barDragEnd: () => ipcRenderer.invoke('bar:drag-end'),
+  addTask: (payload) => ipcRenderer.invoke('task:add', payload),
+  addLink: (payload) => ipcRenderer.invoke('task:add-link', payload),
+  pauseTask: (id) => ipcRenderer.invoke('task:pause', id),
+  resumeTask: (id) => ipcRenderer.invoke('task:resume', id),
+  retryTask: (id) => ipcRenderer.invoke('task:retry', id),
+  removeTask: (id) => ipcRenderer.invoke('task:remove', id),
+  openTaskFolder: (id) => ipcRenderer.invoke('task:open-folder', id),
+  openTaskFile: (id) => ipcRenderer.invoke('task:open-file', id),
+  redownloadTask: (id) => ipcRenderer.invoke('task:redownload', id),
+  openDownloads: () => ipcRenderer.invoke('downloads:open'),
+  readClipboard: () => ipcRenderer.invoke('clipboard:read'),
+  getDisplays: () => ipcRenderer.invoke('displays:list'),
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  saveSettings: (patch) => ipcRenderer.invoke('settings:save', patch),
+  chooseDirectory: (current) => ipcRenderer.invoke('settings:choose-dir', current),
+  chooseCookieFile: () => ipcRenderer.invoke('settings:choose-cookie'),
+  hideWindow: () => ipcRenderer.invoke('window:hide'),
+  minimizeWindow: () => ipcRenderer.invoke('window:minimize'),
+  windowDragStart: () => ipcRenderer.invoke('window:drag-start'),
+  windowDragEnd: () => ipcRenderer.invoke('window:drag-end'),
+  getAccounts: () => ipcRenderer.invoke('accounts:status'),
+  startBilibiliLogin: () => ipcRenderer.invoke('accounts:bilibili-start'),
+  startDouyinLogin: () => ipcRenderer.invoke('accounts:douyin-start'),
+  startXiaohongshuLogin: () => ipcRenderer.invoke('accounts:xiaohongshu-start'),
+  startNeteaseLogin: () => ipcRenderer.invoke('accounts:netease-start'),
+  cancelLogin: (platform, sessionId) => ipcRenderer.invoke('accounts:cancel', { platform, sessionId }),
+  logoutAccount: (platform) => ipcRenderer.invoke('accounts:logout', platform),
+  getUpdateState: () => ipcRenderer.invoke('update:state-get'),
+  checkUpdate: () => ipcRenderer.invoke('update:check'),
+  downloadUpdate: () => ipcRenderer.invoke('update:download'),
+  applyUpdate: () => ipcRenderer.invoke('update:apply'),
+  onTasksUpdate: (callback) => on('tasks:update', callback),
+  onQueueUpdate: (callback) => on('queue:update', callback),
+  onWindowShown: (callback) => on('window:shown', callback),
+  onClipboardFill: (callback) => on('clipboard:fill', callback),
+  onDisplaysChanged: (callback) => on('displays:changed', callback),
+  onTaskCompleted: (callback) => on('task:completed', callback),
+  onAccountsChanged: (callback) => on('accounts:changed', callback),
+  onLoginEvent: (callback) => on('accounts:login-event', callback),
+  onSettingsChanged: (callback) => on('settings:changed', callback),
+  onUpdateState: (callback) => on('update:state', callback),
+  onBarStatus: (callback) => on('bar:status', callback),
+  onBarTheme: (callback) => on('bar:theme', callback),
+  onBarDragFinished: (callback) => on('bar:drag-finished', callback),
+  onOpenSettings: (callback) => on('ui:open-settings', callback),
+});

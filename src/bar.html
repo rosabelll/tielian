@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>贴链一下 · 任务栏输入条</title>
+  <link rel="stylesheet" href="bar.css">
+</head>
+<body class="theme-dark" data-skin="liquid">
+  <div class="bar" id="bar" data-kind="idle" data-mode="idle" data-skin="liquid" data-platform="bilibili" style="--p:0">
+    <span class="bar-fill" aria-hidden="true"></span>
+    <span class="bar-lead" id="statusDot" aria-hidden="true">
+      <span class="lead-dot"></span>
+      <span class="lead-ico" id="leadIco"></span>
+    </span>
+    <div class="bar-main">
+      <input id="barInput" class="bar-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="复制链接，单击这里下载" aria-label="视频链接">
+      <span class="bar-sub" id="barSub" aria-hidden="true"></span>
+    </div>
+    <span class="bar-meta" id="barMeta" aria-hidden="true"></span>
+    <button type="button" class="queue-badge" id="queueBadge" hidden aria-label="查看排队任务" title="队列中还有任务，点击打开面板查看">
+      <svg class="q-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8.5 6.5h11M8.5 12h11M8.5 17.5h11"/><circle cx="4.4" cy="6.5" r=".9" fill="currentColor" stroke="none"/><circle cx="4.4" cy="12" r=".9" fill="currentColor" stroke="none"/><circle cx="4.4" cy="17.5" r=".9" fill="currentColor" stroke="none"/></svg>
+      <span class="q-word">排队</span>
+      <span class="q-count" id="queueCount"></span>
+    </button>
+    <span class="status-chip" id="statusChip" hidden></span>
+    <span class="bar-ring" aria-hidden="true">
+      <span class="ring-ico" id="ringIco"></span>
+      <span class="ring-val" id="ringVal"></span>
+    </span>
+    <div class="bar-track" aria-hidden="true"><div class="bar-track-fill"></div></div>
+    <div class="charge-line" id="chargeLine" aria-hidden="true"></div>
+  </div>
+  <script src="bar-renderer.js"></script>
+</body>
+</html>
