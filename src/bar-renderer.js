@@ -179,6 +179,13 @@
     if (!state.inputDirty && input.value !== view.input.value) input.value = view.input.value;
     if (input.placeholder !== view.input.placeholder) input.placeholder = view.input.placeholder;
     if (bar.title !== view.input.titleAttr) bar.title = view.input.titleAttr;
+
+    // 省略号：input 曾聚焦横向滚动过、或刚改窗口宽度时，会丢掉省略号/停在旧位置。
+    // 只要不是「聚焦且正在编辑」，就保持从头显示，省略号稳定出现在右侧。
+    const editingFocused = document.activeElement === input && view.input.mode === 'edit';
+    if (!editingFocused && input.scrollLeft !== 0) {
+      try { input.scrollLeft = 0; } catch { /* ignore */ }
+    }
   }
 
   function renderStatus() {
@@ -265,9 +272,17 @@
     } catch {
       try { input.focus(); } catch { /* ignore */ }
     }
-    if (select) {
+    // 展示标题时（非用户输入）聚焦即全选：Ctrl+V 直接替换标题，文本也从头显示、保留省略号。
+    const selectAll = select || (!state.inputDirty && input.value.length > 0);
+    if (selectAll) {
       try { input.select(); } catch { /* ignore */ }
+    } else {
+      try { input.setSelectionRange(0, 0); } catch { /* ignore */ }
     }
+    try { input.scrollLeft = 0; } catch { /* ignore */ }
+    requestAnimationFrame(() => {
+      try { input.scrollLeft = 0; } catch { /* ignore */ }
+    });
   }
 
   function pulseDot() {
@@ -493,6 +508,7 @@
     if (document.activeElement === input) {
       try { input.blur(); } catch { /* ignore */ }
     }
+    try { input.scrollLeft = 0; } catch { /* ignore */ }
     const offsetX = Math.max(0, Math.min(Math.round(state.pressed.x), window.innerWidth));
     renderStatus();
     api.barDragStart({ offsetX });
@@ -605,6 +621,32 @@
         clearLocalFlash();
       }
       renderStatus();
+    });
+
+    // 失焦后回到「从头显示」：省略号才会出现在右侧。
+    input.addEventListener('blur', () => {
+      try { input.scrollLeft = 0; } catch { /* ignore */ }
+      scheduleRender();
+    });
+
+    // 聚焦展示态（尚未编辑）时也从头显示：既不遮住省略号，也避免把长标题滚到末尾。
+    input.addEventListener('focus', () => {
+      if (state.inputDirty) return;
+      try { input.scrollLeft = 0; } catch { /* ignore */ }
+      requestAnimationFrame(() => {
+        if (!state.inputDirty) {
+          try { input.scrollLeft = 0; } catch { /* ignore */ }
+        }
+      });
+    });
+
+    // 输入条宽度变化（设置里的宽度滑块 / 首次缩到 180）后立刻重排一次，
+    // 避免省略号要等到下一次状态更新才出现。
+    window.addEventListener('resize', () => {
+      if (!(document.activeElement === input && state.inputDirty)) {
+        try { input.scrollLeft = 0; } catch { /* ignore */ }
+      }
+      scheduleRender();
     });
 
     bar.addEventListener('click', (event) => {

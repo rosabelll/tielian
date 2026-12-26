@@ -345,6 +345,7 @@ body.theme-light .queue-badge:hover {
   font-weight: 500;
   line-height: 1.2;
   letter-spacing: 0.01em;
+  white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
   user-select: text;
@@ -355,6 +356,9 @@ body.theme-light .queue-badge:hover {
   color: var(--place);
   opacity: 1;
   font-weight: 400;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
 
 .bar-input::selection {

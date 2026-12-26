@@ -1136,7 +1136,11 @@ function revealMainWindow(trigger) {
   if (mainWindow.isMinimized()) mainWindow.restore();
   positionWindow();
   applyPinOnTop();
-  if (!mainWindow.isVisible()) mainWindow.show();
+  if (!mainWindow.isVisible()) {
+    // 显示前再次确认透明底色，避免偶发的一圈白色窗口边缘。
+    try { mainWindow.setBackgroundColor('#00000000'); } catch { /* ignore */ }
+    mainWindow.show();
+  }
   mainWindow.focus();
   mainWindow.webContents.send('window:shown', { trigger });
 }
@@ -1233,6 +1237,7 @@ function createWindow() {
     skipTaskbar: false,
     alwaysOnTop: settings.pinOnTop !== false,
     hasShadow: true,
+    thickFrame: false,
     title: `${APP_DISPLAY_NAME} · B站 / 抖音 / 小红书 / 网易云音乐保存`,
     icon: ICON_PATH,
     webPreferences: {
@@ -1246,6 +1251,8 @@ function createWindow() {
   });
 
   mainWindow.setMenu(null);
+  // 透明无边框窗口：显式兜底透明底色，避免个别显卡/缩放下首帧出现白底。
+  try { mainWindow.setBackgroundColor('#00000000'); } catch { /* ignore */ }
   applyPinOnTop();
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
 
