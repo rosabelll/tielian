@@ -24,6 +24,15 @@ function formatBytes(bytes) {
   return `${Math.max(0, Math.round(n))} B`;
 }
 
+// 超过这个大小的待安装更新包不在启动路径上同步校验：全量包有几百 MB，
+// 同步 sha256 会卡住主进程、推迟输入条出现。改为启动后异步分块校验。
+const PENDING_HASH_SYNC_LIMIT = 8 * 1024 * 1024;
+// 启动路径上不立刻清理旧更新包（同步删除几百 MB 同样会卡住输入条），
+// 推迟到窗口显示之后再异步删。
+const CLEANUP_DELAY_MS = 2500;
+// 大更新包的异步 sha256 也延后到输入条已经显示之后再做，避免和首帧渲染抢主线程。
+const PENDING_VERIFY_DELAY_MS = 1200;
+
 function sha256FileSync(file) {
   const fd = fs.openSync(file, 'r');
   try {
@@ -37,6 +46,16 @@ function sha256FileSync(file) {
   } finally {
     try { fs.closeSync(fd); } catch { /* ignore */ }
   }
+}
+
+function sha256FileAsync(file) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(file, { highWaterMark: 1024 * 1024 });
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', (error) => reject(error));
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
 }
 
 function friendlyError(error, fallback) {
@@ -90,8 +109,25 @@ class UpdateService extends EventEmitter {
       source: this._sourceLabel(),
     };
 
+    this._pendingVerify = null;
+    this._cleanupTimer = null;
+    this.pendingVerifyDelayMs = Number.isFinite(Number(options.pendingVerifyDelayMs))
+      ? Math.max(0, Number(options.pendingVerifyDelayMs))
+      : PENDING_VERIFY_DELAY_MS;
+
     this._restorePending();
-    this._cleanupOld();
+    if (!this._pendingVerify) this._scheduleCleanup();
+  }
+
+  // 旧更新包的清理推迟到启动后再做，且不阻塞主线程。
+  _scheduleCleanup(delay = CLEANUP_DELAY_MS) {
+    if (this._cleanupTimer) return;
+    this._cleanupTimer = setTimeout(() => {
+      this._cleanupTimer = null;
+      if (this._pendingVerify) return;
+      this._cleanupOld();
+    }, delay);
+    if (typeof this._cleanupTimer.unref === 'function') this._cleanupTimer.unref();
   }
 
   _sourceLabel() {
@@ -113,57 +149,81 @@ class UpdateService extends EventEmitter {
     this.emit('state', this.getState(), meta);
   }
 
+  _applyPending(raw, stat, file, version, expectedSha) {
+    const asset = {
+      url: '',
+      sha256: String(raw.sha256 || ''),
+      size: Number(raw.size) || stat.size,
+    };
+    this.manifest = {
+      version,
+      notes: typeof raw.notes === 'string' ? raw.notes : '',
+      minPatchVersion: '',
+      patch: raw.mode === 'patch' ? asset : null,
+      full: raw.mode === 'full' ? asset : null,
+      mode: raw.mode,
+      asset,
+      newer: true,
+    };
+    this.readyFile = file;
+    this.state = {
+      ...this.state,
+      status: 'ready',
+      latestVersion: version,
+      notes: this.manifest.notes,
+      mode: raw.mode,
+      progress: 100,
+      receivedBytes: stat.size,
+      totalBytes: stat.size,
+      error: '',
+      checkedAt: Date.now(),
+    };
+  }
+
   _restorePending() {
+    let raw;
+    let file;
+    let stat;
+    let version;
     try {
-      const raw = JSON.parse(fs.readFileSync(this.pendingFile, 'utf8'));
+      raw = JSON.parse(fs.readFileSync(this.pendingFile, 'utf8'));
       if (!raw || typeof raw !== 'object') return;
-      const version = String(raw.version || '').trim().replace(/^v/i, '');
+      version = String(raw.version || '').trim().replace(/^v/i, '');
       if (!version || compareVersions(version, this.currentVersion) <= 0) return;
       if (!['patch', 'full'].includes(raw.mode)) return;
-      const file = path.resolve(String(raw.file || ''));
+      file = path.resolve(String(raw.file || ''));
       if (!file.startsWith(path.resolve(this.updatesRoot) + path.sep)) return;
       if (!fs.existsSync(file)) return;
-      const stat = fs.statSync(file);
+      stat = fs.statSync(file);
       if (!stat.isFile() || stat.size <= 0) return;
-      // 恢复上次已下载的更新包前校验 sha256，避免使用损坏/被替换的文件直接覆盖程序。
-      const expectedSha = String(raw.sha256 || '').trim().toLowerCase();
-      if (expectedSha) {
-        let digest = '';
-        try { digest = sha256FileSync(file); } catch { return; }
+    } catch { /* no pending update */ return; }
+    // 恢复上次已下载的更新包前校验 sha256，避免使用损坏/被替换的文件直接覆盖程序。
+    const expectedSha = String(raw.sha256 || '').trim().toLowerCase();
+    if (expectedSha && stat.size > PENDING_HASH_SYNC_LIMIT) {
+      // 大文件异步校验，不阻塞启动；校验通过后才标记 ready 并触发 state 事件。
+      const start = new Promise((resolve) => setTimeout(resolve, this.pendingVerifyDelayMs));
+      this._pendingVerify = start.then(() => sha256FileAsync(file)).then((digest) => {
         if (digest !== expectedSha) {
           this.log(`update pending ignored: sha256 mismatch for ${file}`);
           return;
         }
+        this._applyPending(raw, stat, file, version, expectedSha);
+        this._setState({}, 'restored');
+      }).catch(() => {}).then(() => {
+        this._pendingVerify = null;
+        this._scheduleCleanup();
+      });
+      return;
+    }
+    if (expectedSha) {
+      let digest = '';
+      try { digest = sha256FileSync(file); } catch { return; }
+      if (digest !== expectedSha) {
+        this.log(`update pending ignored: sha256 mismatch for ${file}`);
+        return;
       }
-      const asset = {
-        url: '',
-        sha256: String(raw.sha256 || ''),
-        size: Number(raw.size) || stat.size,
-      };
-      this.manifest = {
-        version,
-        notes: typeof raw.notes === 'string' ? raw.notes : '',
-        minPatchVersion: '',
-        patch: raw.mode === 'patch' ? asset : null,
-        full: raw.mode === 'full' ? asset : null,
-        mode: raw.mode,
-        asset,
-        newer: true,
-      };
-      this.readyFile = file;
-      this.state = {
-        ...this.state,
-        status: 'ready',
-        latestVersion: version,
-        notes: this.manifest.notes,
-        mode: raw.mode,
-        progress: 100,
-        receivedBytes: stat.size,
-        totalBytes: stat.size,
-        error: '',
-        checkedAt: Date.now(),
-      };
-    } catch { /* no pending update */ }
+    }
+    this._applyPending(raw, stat, file, version, expectedSha);
   }
 
   _cleanupOld() {
@@ -177,11 +237,11 @@ class UpdateService extends EventEmitter {
           continue;
         }
         if (name === 'staging') {
-          try { fs.rmSync(full, { recursive: true, force: true }); } catch { /* ignore */ }
+          fs.promises.rm(full, { recursive: true, force: true }).catch(() => {});
           continue;
         }
         if (full === keepDir) continue;
-        try { fs.rmSync(full, { recursive: true, force: true }); } catch { /* ignore */ }
+        fs.promises.rm(full, { recursive: true, force: true }).catch(() => {});
       }
     } catch { /* cleanup is best-effort */ }
   }

@@ -88,7 +88,18 @@ function taskbarToDip(taskbar, display) {
   const y = bounds.y + local(taskbar.y, mon.t);
   const width = Number(taskbar.w) / scale;
   const height = Number(taskbar.h) / scale;
-  const leftLimit = bounds.x + local(taskbar.start, mon.l) + 4;
+  // Probe 的 start 是开始按钮右缘。Windows 11 默认把任务栏图标居中，
+  // 开始按钮会落在任务栏中间；若仍拿它当左边界，输入条就被困在居中图标
+  // 右侧，永远拖不到任务栏左半边。只有开始按钮确实贴在任务栏左端
+  // （Win10 / Win11 左对齐）时才把它当左边界，否则可用区从任务栏左缘开始。
+  const startOffset = Number(taskbar.start) - Number(taskbar.x);
+  const startAnchoredLeft = Number.isFinite(startOffset)
+    && startOffset >= 0
+    && startOffset <= Number(taskbar.w) * 0.25;
+  const leftEdge = startAnchoredLeft
+    ? bounds.x + local(taskbar.start, mon.l)
+    : x;
+  const leftLimit = leftEdge + 4;
   const rightLimit = bounds.x + local(taskbar.tray, mon.l) - 4;
   return {
     displayId: String(display.id),
@@ -105,6 +116,8 @@ function taskbarToDip(taskbar, display) {
     leftLimit: Math.round(leftLimit),
     rightLimit: Math.round(rightLimit),
     trayFallback: Boolean(taskbar.trayFallback),
+    // 该任务栏所在显示器当前是否被全屏窗口盖住（探针按显示器判定，与焦点无关）。
+    fullscreen: Boolean(taskbar.fullscreen),
   };
 }
 
@@ -149,6 +162,7 @@ function fallbackTaskbars(displays, primaryId = null) {
       height,
       leftLimit: bounds.x + startInset + 4,
       rightLimit: bounds.x + width - trayInset - 4,
+      fullscreen: false,
     };
   });
 }

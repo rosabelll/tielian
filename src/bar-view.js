@@ -71,6 +71,7 @@
    * @param {object|null} input.localFlash 未过期的本地提示 { label, kind, detail }
    * @param {boolean} input.dragging     是否正在长按拖动
    * @param {boolean} input.inputDirty   输入框是否被用户编辑过
+   * @param {boolean} input.editing       是否已被显式切到编辑态（聚焦输入框）
    * @param {string} input.previousState 上一帧 data-state（用于触发整条轻弹）
    * @param {number} input.previousQueueCount 上一帧显示的排队数量（用于徽标回弹）
    */
@@ -82,6 +83,7 @@
     const local = opts.localFlash || null;
     const dragging = Boolean(opts.dragging);
     const inputDirty = Boolean(opts.inputDirty);
+    const editing = Boolean(opts.editing);
     const previousState = opts.previousState || '';
     const previousQueueCount = Math.max(0, Number(opts.previousQueueCount) || 0);
 
@@ -153,7 +155,8 @@
     }
 
     const titleText = inputDirty ? '' : title;
-    const mode = titleText ? 'title' : (inputDirty ? 'edit' : 'idle');
+    // 展示态只读（只显示标题或占位提示），只有用户显式聚焦编辑或输入过内容才进入 edit。
+    const mode = (inputDirty || editing) ? 'edit' : (titleText ? 'title' : 'idle');
     const titleAttr = inputDirty ? '' : [title, detail].filter(Boolean).join(' · ');
 
     return {

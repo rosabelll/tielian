@@ -40,6 +40,7 @@
     dragging: false,
     suppressClickUntil: 0,
     inputDirty: false,
+    editing: false,
     lastClickAt: 0,
     lastHandledClipboard: { text: '', at: 0 },
     pulseTimer: null,
@@ -173,10 +174,16 @@
     setMarkup(ringIco, '__m', view.ring.glyphIcon);
     writeHidden(ringIco, !view.ring.glyphShown);
 
+    // 展示态（标题 / 占位提示）不接收鼠标事件：单击不会把输入框切到编辑态、
+    // 不会把光标移到末尾，右侧省略号稳定保留。只有显式进入编辑态（单击且剪贴板
+    // 没有链接、或关闭单击下载后单击）才通过 .is-editable 放开输入。
+    const editable = state.editing || state.inputDirty;
+    if (input.classList.contains('is-editable') !== editable) input.classList.toggle('is-editable', editable);
+
     // Show the video title in the bar while a task is being resolved or while
     // the completion flash is visible; otherwise fall back to the editable
     // input so links can still be pasted with Ctrl+V.
-    if (!state.inputDirty && input.value !== view.input.value) input.value = view.input.value;
+    if (!state.inputDirty && !state.editing && input.value !== view.input.value) input.value = view.input.value;
     if (input.placeholder !== view.input.placeholder) input.placeholder = view.input.placeholder;
     if (bar.title !== view.input.titleAttr) bar.title = view.input.titleAttr;
 
@@ -198,6 +205,7 @@
       localFlash: local,
       dragging: state.dragging,
       inputDirty: state.inputDirty,
+      editing: state.editing,
       previousState: bar.dataset.state || '',
       previousQueueCount: state.shownQueueCount || 0,
     });
@@ -267,6 +275,8 @@
   }
 
   function focusInput({ select = false } = {}) {
+    state.editing = true;
+    renderStatus();
     try {
       input.focus({ preventScroll: true });
     } catch {
@@ -431,6 +441,9 @@
     }
     if (state.adding) return;
 
+    // 展示标题时单击不进入编辑态：只提示，标题与省略号保持原样。
+    const showingTitle = Boolean(state.status && state.status.title) && !state.inputDirty;
+
     let text = '';
     try {
       text = await api.readClipboard();
@@ -439,7 +452,7 @@
     }
     const raw = String(text || '').trim();
     if (!raw) {
-      focusInput({ select: true });
+      if (!showingTitle) focusInput({ select: true });
       setLocalFlash('剪贴板为空', 'idle', 1400);
       return;
     }
@@ -451,7 +464,7 @@
       links = [];
     }
     if (!Array.isArray(links) || links.length === 0) {
-      focusInput({ select: true });
+      if (!showingTitle) focusInput({ select: true });
       setLocalFlash('剪贴板没有支持的链接', 'idle', 1600);
       return;
     }
@@ -623,8 +636,14 @@
       renderStatus();
     });
 
-    // 失焦后回到「从头显示」：省略号才会出现在右侧。
+    // 编辑态里点击输入框只定位光标，不再冒泡成「单击下载」。
+    input.addEventListener('click', (event) => {
+      if (state.editing || state.inputDirty) event.stopPropagation();
+    });
+
+    // 失焦后回到展示态：输入框重新只读，从头显示，省略号回到右侧。
     input.addEventListener('blur', () => {
+      state.editing = false;
       try { input.scrollLeft = 0; } catch { /* ignore */ }
       scheduleRender();
     });

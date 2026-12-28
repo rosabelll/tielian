@@ -145,7 +145,9 @@ function buildDouyinInfo(item, quality = '1080p') {
   const height = QUALITY_HEIGHT[quality] || QUALITY_HEIGHT['1080p'];
   const width = Math.round((height * 16) / 9);
   const ratio = QUALITY_RATIO[quality] || QUALITY_RATIO['1080p'];
-  const httpHeaders = { 'User-Agent': UA_MOBILE, Referer: REFERER };
+  // 媒体请求不要带 Referer：部分 douyinvod CDN 节点对带 douyin.com Referer 的请求直接返回 403，
+  // 不带 Referer 时正常视频与这类节点都能下载（分享页解析请求仍带 Referer）。
+  const httpHeaders = { 'User-Agent': UA_MOBILE };
 
   const info = {
     _type: 'video',

@@ -115,3 +115,20 @@ test('短链解析 + 分享页解析完整流程（模拟网络）', async () =>
   assert.equal(missing.ok, false);
   assert.match(missing.error, /不可用|失效/);
 });
+
+test('媒体请求头不带 Referer：部分 douyinvod CDN 带 douyin.com Referer 会返回 403', async () => {
+  const built = buildDouyinInfo(SAMPLE_ITEM, '1080p');
+  assert.equal(built.info.http_headers.Referer, undefined);
+  assert.equal(built.info.formats[0].http_headers.Referer, undefined);
+  assert.match(built.info.formats[0].http_headers['User-Agent'], /iPhone/);
+
+  let shareHeaders = null;
+  const resolved = await resolveDouyinVideo('https://www.iesdouyin.com/share/video/7704267386702023936/', {
+    fetchImpl: async (url, options) => {
+      shareHeaders = options && options.headers;
+      return jsonResponse(shareHtml(SAMPLE_ITEM));
+    },
+  });
+  assert.equal(resolved.ok, true);
+  assert.equal(shareHeaders.Referer, 'https://www.douyin.com/');
+});

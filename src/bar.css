@@ -350,6 +350,12 @@ body.theme-light .queue-badge:hover {
   overflow: hidden;
   user-select: text;
   caret-color: var(--charge);
+  /* 展示态不接收指针事件：单击不会把输入框切到编辑态，省略号稳定保留。 */
+  pointer-events: none;
+}
+
+.bar-input.is-editable {
+  pointer-events: auto;
 }
 
 .bar-input::placeholder {
@@ -799,6 +805,7 @@ body.theme-light .bar[data-skin="fluent"]:hover {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 1px;
   line-height: 1.22;
 }
@@ -823,7 +830,7 @@ body.theme-light .bar[data-skin="fluent"] .bar-input {
 }
 
 .bar[data-skin="fluent"] .bar-sub {
-  display: block;
+  display: none;
   font-size: 10.5px;
   font-weight: 400;
   color: var(--fl-muted);
@@ -1312,7 +1319,7 @@ body.theme-light .bar[data-skin="vivid"] .status-chip {
 
 /* =====================================================================
    06 · 仪表环 gauge
-   Fluent pill with a two-line readout and a 3px progress ring as the only
+   Fluent pill with a single-line readout and a 3px progress ring as the only
    ornament. Ring and center value use tabular numerals.
    ===================================================================== */
 
@@ -1371,6 +1378,7 @@ body.theme-light .bar[data-skin="gauge"]:hover {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 1px;
   line-height: 1.22;
 }
@@ -1392,7 +1400,7 @@ body.theme-light .bar[data-skin="gauge"]:hover {
 }
 
 .bar[data-skin="gauge"] .bar-sub {
-  display: block;
+  display: none;
   font-size: 10.5px;
   font-weight: 400;
   color: var(--fl-muted);

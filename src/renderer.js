@@ -2011,12 +2011,42 @@
       });
     }
     if (els.settingsBarWidth) {
+      // 拖动滑块时按 40ms 节流发预览，让任务栏输入条实时跟着变宽变窄；
+      // 松手（change）才正式保存。同一宽度不重复发。
+      let previewTimer = null;
+      let previewPending = null;
+      let previewLast = null;
+      const flushPreview = () => {
+        previewTimer = null;
+        const next = previewPending;
+        previewPending = null;
+        if (next === null || next === previewLast) return;
+        previewLast = next;
+        api.previewBarWidth(next);
+      };
+      const sendPreview = (value) => {
+        const width = Number(value);
+        if (!Number.isFinite(width)) return;
+        previewPending = width;
+        if (previewTimer) return;
+        previewTimer = setTimeout(flushPreview, 40);
+      };
+      const cancelPreview = () => {
+        if (previewTimer) clearTimeout(previewTimer);
+        previewTimer = null;
+        previewPending = null;
+      };
       els.settingsBarWidth.addEventListener('input', () => {
         if (els.settingsBarWidthValue) els.settingsBarWidthValue.textContent = `${els.settingsBarWidth.value} px`;
+        sendPreview(els.settingsBarWidth.value);
       });
       els.settingsBarWidth.addEventListener('change', async () => {
         const width = Number(els.settingsBarWidth.value);
-        await applySettingsPatch({ barWidth: width }, { toast: `输入条宽度：${width} px` });
+        cancelPreview();
+        previewLast = null;
+        const ok = await applySettingsPatch({ barWidth: width }, { toast: `输入条宽度：${width} px` });
+        // 保存失败时把预览恢复到已保存的宽度，避免输入条停在未保存的尺寸。
+        if (!ok) api.previewBarWidth(Number(state.settings.barWidth) || 410);
       });
     }
     if (els.autoUpdateToggle) {

@@ -54,4 +54,6 @@ test('随程序分发的 sysprobe 可执行程序支持壳层弹层检测字段'
   assert.ok(Array.isArray(payload.taskbars), '输出应包含 taskbars');
   assert.equal(typeof payload.shellPopup, 'boolean', '输出应包含 shellPopup 字段');
   assert.equal(typeof payload.fgFull, 'boolean', '输出应包含 fgFull 字段');
+  assert.ok(payload.taskbars.length > 0, '应至少有一条任务栏');
+  assert.ok(payload.taskbars.every((bar) => typeof bar.fullscreen === 'boolean'), '每条任务栏应包含 fullscreen 字段');
 });

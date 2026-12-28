@@ -108,6 +108,55 @@ test('高 DPI 显示器的任务栏坐标按缩放折算', () => {
   assert.equal(dip.rightLimit, 1064);
 });
 
+test('Win11 居中任务栏：开始按钮在中间时不充当左边界，输入条可拖到任务栏左侧', () => {
+  // Win11 默认 TaskbarAl=1：开始按钮在任务栏中间（start 为其右缘），
+  // 左半条任务栏不应因为开始按钮而被判成不可用区域。
+  const state = {
+    taskbars: [{
+      primary: true,
+      x: 0,
+      y: 1032,
+      w: 1920,
+      h: 48,
+      horizontal: true,
+      visible: true,
+      tray: 1384,
+      start: 872,
+      mon: { l: 0, t: 0, r: 1920, b: 1080 },
+    }],
+  };
+  const bars = resolveTaskbars(state, displays());
+  assert.equal(bars.length, 1);
+  const primary = bars[0];
+  assert.equal(primary.leftLimit, 4);
+  assert.equal(primary.rightLimit, 1380);
+  // 拖到最左（以及越过左边界）都会被夹到任务栏左缘而不是居中开始按钮右侧
+  assert.equal(computeBarPosition({ taskbar: primary, width: 410, height: 48, xAbs: 0 }).x, 4);
+  assert.equal(computeBarPosition({ taskbar: primary, width: 410, height: 48, xAbs: 600 }).x, 600);
+  // 默认仍贴在托盘左侧
+  assert.equal(computeBarPosition({ taskbar: primary, width: 410, height: 48 }).x, 970);
+});
+
+test('开始按钮仍贴在任务栏左端时（Win10 / Win11 左对齐）继续避开它', () => {
+  const state = {
+    taskbars: [{
+      primary: true,
+      x: 0,
+      y: 1032,
+      w: 1920,
+      h: 48,
+      horizontal: true,
+      visible: true,
+      tray: 1384,
+      start: 48,
+      mon: { l: 0, t: 0, r: 1920, b: 1080 },
+    }],
+  };
+  const primary = resolveTaskbars(state, displays())[0];
+  assert.equal(primary.leftLimit, 52);
+  assert.equal(computeBarPosition({ taskbar: primary, width: 410, height: 48, xAbs: 0 }).x, 52);
+});
+
 test('chooseTaskbar 优先匹配指定显示器，否则回落主屏', () => {
   const bars = resolveTaskbars(probeState(), displays());
   assert.equal(chooseTaskbar(bars, '3241262226').displayId, '3241262226');
@@ -315,4 +364,21 @@ test('输入条宽度限制在允许区间内', () => {
   assert.equal(clampBarWidth('520'), 520);
   assert.equal(clampBarWidth('abc'), 410);
   assert.equal(clampBarWidth(undefined), 410);
+});
+
+test('输入条所在显示器被全屏窗口盖住时，任务栏几何保留 fullscreen 标记', () => {
+  const display = {
+    id: 1,
+    bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+    workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+    scaleFactor: 1,
+  };
+  const bar = {
+    primary: true, x: 0, y: 1040, w: 1920, h: 40, tray: 1700, start: 48,
+    visible: true, hwnd: 1, fullscreen: true, mon: { l: 0, t: 0, r: 1920, b: 1080 },
+  };
+  assert.equal(taskbarToDip(bar, display).fullscreen, true);
+  assert.equal(taskbarToDip({ ...bar, fullscreen: false }, display).fullscreen, false);
+  assert.equal(taskbarToDip({ ...bar, fullscreen: undefined }, display).fullscreen, false);
+  assert.equal(fallbackTaskbars([display])[0].fullscreen, false);
 });

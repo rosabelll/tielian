@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld('tielian', {
   getDisplays: () => ipcRenderer.invoke('displays:list'),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (patch) => ipcRenderer.invoke('settings:save', patch),
+  previewBarWidth: (width) => { ipcRenderer.send('bar:preview-width', width); },
   chooseDirectory: (current) => ipcRenderer.invoke('settings:choose-dir', current),
   chooseCookieFile: () => ipcRenderer.invoke('settings:choose-cookie'),
   hideWindow: () => ipcRenderer.invoke('window:hide'),

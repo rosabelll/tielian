@@ -108,6 +108,9 @@ type Taskbar struct {
 	TrayFallback bool   `json:"trayFallback"`
 	Start        int32  `json:"start"`
 	Mon          Mon    `json:"mon"`
+	// Fullscreen 表示该任务栏所在显示器当前被一个可见的全屏窗口盖住
+	// （不管它是不是前台窗口），用于游戏全屏时切到副屏输入条也不冒出来。
+	Fullscreen bool `json:"fullscreen"`
 }
 
 type Payload struct {
@@ -210,6 +213,8 @@ var (
 	hitFullscreen  bool
 	hitPid         uint32
 	hitFg          uintptr
+	hitMon         Mon
+	hitMonFull     bool
 
 	cbChildren = syscall.NewCallback(func(hwnd, lparam uintptr) uintptr {
 		parent, _, _ := pGetParent.Call(hwnd)
@@ -236,6 +241,24 @@ var (
 		}
 		if isFullscreenWindow(hwnd) {
 			hitFullscreen = true
+			return 0
+		}
+		return 1
+	})
+	// 任意可见窗口（不限前台、不限进程）盖住了 hitMon 显示器就算全屏占用。
+	cbFullscreenOnMon = syscall.NewCallback(func(hwnd, lparam uintptr) uintptr {
+		if !isWindowVisible(hwnd) {
+			return 1
+		}
+		if !isBackgroundFullscreenWindow(hwnd) {
+			return 1
+		}
+		r, ok := getRect(hwnd)
+		if !ok {
+			return 1
+		}
+		if r.L <= hitMon.L+2 && r.T <= hitMon.T+2 && r.R >= hitMon.R-2 && r.B >= hitMon.B-2 {
+			hitMonFull = true
 			return 0
 		}
 		return 1
@@ -499,8 +522,13 @@ var shellFgClasses = map[string]bool{
 
 const (
 	gwlStyle   = 0xFFFFFFF0 // (uint32)-16
+	gwlExStyle = 0xFFFFFFEC // (uint32)-20
 	wsCaption  = 0x00C00000
 	abmGetState = 0x00000004
+	// Extended styles of click-through / non-activatable desktop overlays
+	// (e.g. "NVIDIA GeForce Overlay" is a fullscreen layered tool window).
+	wsExTransparent = 0x00000020
+	wsExNoActivate  = 0x08000000
 )
 
 // Shell notification states reported by SHQueryUserNotificationState.
@@ -605,6 +633,33 @@ func isForegroundFullscreen() bool {
 		return true
 	}
 	return otherProcessWindowFullscreen(fg)
+}
+
+// isBackgroundFullscreenWindow narrows isFullscreenWindow for windows that are
+// merely enumerated (not in the foreground): transparent / non-activatable
+// overlay widgets also cover the whole monitor but are not fullscreen apps, so
+// they must not make the bar hide.
+func isBackgroundFullscreenWindow(hwnd uintptr) bool {
+	if !isFullscreenWindow(hwnd) {
+		return false
+	}
+	exRaw, _, _ := pGetWindowLongW.Call(hwnd, gwlExStyle)
+	ex := int32(exRaw)
+	if ex&(wsExTransparent|wsExNoActivate) != 0 {
+		return false
+	}
+	return true
+}
+
+// monitorHasFullscreen reports whether any visible top-level window covers the
+// given monitor as a fullscreen window, no matter whether it has focus. A
+// borderless fullscreen game keeps covering its monitor after the user
+// alt-tabs to the other display, and the bar on that monitor must stay hidden.
+func monitorHasFullscreen(mon Mon) bool {
+	hitMon = mon
+	hitMonFull = false
+	pEnumWindows.Call(cbFullscreenOnMon, 0)
+	return hitMonFull
 }
 
 // Shell surfaces that open above the taskbar as their own topmost windows:
@@ -813,6 +868,9 @@ func parseArgs(args []string) (once bool, guardHwnd uintptr, guardTitle string) 
 
 func sample(prevTheme string, hasPrev bool) (string, string, bool) {
 	bars := collectTaskbars()
+	for i := range bars {
+		bars[i].Fullscreen = monitorHasFullscreen(bars[i].Mon)
+	}
 	theme := taskbarTheme()
 	payload := Payload{
 		Taskbars:   bars,

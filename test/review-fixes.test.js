@@ -161,6 +161,49 @@ test('恢复待安装更新包前校验 sha256，文件不匹配时不标记为 
   assert.notEqual(bad.getState().status, 'ready');
 });
 
+test('大待安装更新包异步校验，不阻塞启动；旧更新包清理也推迟到启动后', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tielian-update-async-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const updates = path.join(tmp, 'updates');
+  const fileDir = path.join(updates, 'v0.5.3');
+  fs.mkdirSync(fileDir, { recursive: true });
+  const file = path.join(fileDir, 'app-0.5.3.asar');
+  const content = Buffer.alloc(9 * 1024 * 1024, 7);
+  fs.writeFileSync(file, content);
+  const sha = crypto.createHash('sha256').update(content).digest('hex');
+  fs.writeFileSync(path.join(updates, 'pending.json'), JSON.stringify({
+    version: '0.5.3',
+    mode: 'patch',
+    file,
+    sha256: sha,
+    size: content.length,
+  }));
+  const staleDir = path.join(updates, 'v0.4.0');
+  fs.mkdirSync(staleDir, { recursive: true });
+  const staleFile = path.join(staleDir, 'old.asar');
+  fs.writeFileSync(staleFile, 'stale');
+
+  const service = new UpdateService({ dataDir: tmp, currentVersion: '0.5.2', net: {}, pendingVerifyDelayMs: 0 });
+  // 构造函数返回时大文件 sha256 还没同步算完，此时输入条窗口可以照常先显示
+  assert.notEqual(service.getState().status, 'ready');
+  // 旧更新包不在启动路径上同步删除
+  assert.equal(fs.existsSync(staleFile), true);
+
+  await new Promise((resolve) => service.once('state', resolve));
+  assert.equal(service.getState().status, 'ready');
+  assert.equal(service.getState().latestVersion, '0.5.3');
+
+  // 清理旧更新包是异步的：轮到清理时旧目录被删，当前待安装包保留
+  if (service._cleanupTimer) { clearTimeout(service._cleanupTimer); service._cleanupTimer = null; }
+  service._cleanupOld();
+  const deadline = Date.now() + 3000;
+  while (fs.existsSync(staleDir) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.equal(fs.existsSync(staleDir), false);
+  assert.equal(fs.existsSync(file), true);
+});
+
 test('探针不可用时的主屏判定优先使用 Electron 主屏 id，而不是写死原点 (0,0)', () => {
   const displays = [
     { id: 1, bounds: { x: -1920, y: 0, width: 1920, height: 1080 }, workArea: { x: -1920, y: 0, width: 1920, height: 1040 }, scaleFactor: 1 },

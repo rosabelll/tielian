@@ -91,6 +91,8 @@ const BAR_SKIN_DEFAULT = 'liquid';
 const BAR_TITLE = `${APP_DISPLAY_NAME} · 任务栏输入条`;
 const BAR_LAYOUT_DEBOUNCE_MS = 45;
 const barStableRight = new Map();
+// 主进程脚本开始执行的时刻：用于在日志里记录启动耗时（app ready / bar shown 各花了多久）。
+const MAIN_LOADED_AT = Date.now();
 
 const DEFAULT_SETTINGS = {
   downloadDir: DEFAULT_DOWNLOAD_DIR,
@@ -147,6 +149,8 @@ let barZTimer = null;
 let barTaskbarKey = '';
 let barShellPopup = false;
 let barFgFull = false;
+// 拖动宽度滑块时的临时预览宽度：只影响窗口几何，不写入设置文件。
+let barWidthPreview = null;
 let barLastNote = '';
 let barHiddenReason = '';
 let tray = null;
@@ -373,7 +377,7 @@ function stableTaskbars(displays) {
 }
 
 function barWidthPx() {
-  return clampBarWidth(settings.barWidth);
+  return barWidthPreview !== null ? barWidthPreview : clampBarWidth(settings.barWidth);
 }
 
 function barWindowRect(taskbar, xAbs) {
@@ -507,7 +511,7 @@ function updateBarVisibility() {
     hideBar();
     return;
   }
-  if (probeState && probeState.fgFull) {
+  if ((probeState && probeState.fgFull) || geo.taskbar.fullscreen) {
     noteBarHidden('fullscreen');
     hideBar();
     return;
@@ -517,9 +521,32 @@ function updateBarVisibility() {
     barWindow.showInactive();
     barLastRect = { ...geo.rect };
     ensureBarOnTop();
-    logLine(`bar shown display=${geo.taskbar.displayId} rect=${geo.rect.x},${geo.rect.y},${geo.rect.width}x${geo.rect.height}`);
+    logLine(`bar shown display=${geo.taskbar.displayId} rect=${geo.rect.x},${geo.rect.y},${geo.rect.width}x${geo.rect.height} main=${Date.now() - MAIN_LOADED_AT}ms`);
   }
   noteBarPlace(geo);
+}
+
+/**
+ * 设置面板拖动宽度滑块时的实时预览：按新宽度重新排一次输入条位置，
+ * 只改窗口几何、不落盘、不广播设置。松开滑块后由 settings:save 正式保存。
+ */
+function previewBarWidth(raw) {
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return;
+  const width = clampBarWidth(value);
+  barWidthPreview = width === clampBarWidth(settings.barWidth) ? null : width;
+  if (!barWindow || barWindow.isDestroyed() || !barReady || barDrag) return;
+  const geo = barGeometry();
+  if (!geo || !geo.taskbar) return;
+  if (geo.taskbar.visible === false || geo.taskbar.horizontal === false) return;
+  if ((probeState && probeState.fgFull) || geo.taskbar.fullscreen) return;
+  applyBarRect(geo.rect);
+}
+
+function resetBarWidthPreview() {
+  if (barWidthPreview === null) return;
+  barWidthPreview = null;
+  updateBarVisibility();
 }
 
 function barStatusSnapshot() {
@@ -973,7 +1000,11 @@ function handleProbeChange(state) {
   const popupNow = Boolean(state.shellPopup);
   const popupClosed = barShellPopup && !popupNow;
   barShellPopup = popupNow;
-  const fullNow = Boolean(state.fgFull);
+  // 全屏不只是「前台全屏窗口」：输入条所在显示器被任意全屏窗口盖住时
+  // （例如切到副屏操作时，全屏游戏仍占着输入条所在的主屏），也要保持隐藏。
+  const geoNow = barGeometry();
+  const fullNow = Boolean(state.fgFull)
+    || Boolean(geoNow && geoNow.taskbar && geoNow.taskbar.fullscreen);
   const fullscreenExited = barFgFull && !fullNow;
   barFgFull = fullNow;
   if (taskbarRebuilt || popupClosed || fullscreenExited) {
@@ -1182,6 +1213,7 @@ function showPendingChangelog() {
 
 function hideWindow() {
   endMainDrag();
+  resetBarWidthPreview();
   if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) mainWindow.hide();
 }
 
@@ -1500,6 +1532,7 @@ function saveSettingsPatch(patch) {
   }
   if (patch.pinOnTop !== undefined) applyPinOnTop();
   if (patch.displayTarget !== undefined && mainWindow && mainWindow.isVisible()) positionWindow();
+  if (patch.barWidth !== undefined) barWidthPreview = null;
   if (patch.barDisplayId !== undefined || patch.barWidth !== undefined) {
     updateBarVisibility();
   }
@@ -1658,6 +1691,8 @@ function registerIpc() {
   ipcMain.handle('displays:list', () => listDisplays());
   ipcMain.handle('settings:get', () => publicSettings());
   ipcMain.handle('settings:save', (_event, patch) => saveSettingsPatch(patch));
+  // 宽度滑块拖动中的实时预览（fire-and-forget，不等待返回）。
+  ipcMain.on('bar:preview-width', (_event, width) => previewBarWidth(width));
   ipcMain.handle('settings:choose-dir', async (_event, current) => {
     try {
       const result = await dialog.showOpenDialog(mainWindow, {
@@ -1867,7 +1902,7 @@ function startPrimary() {
     } catch { /* ignore */ }
 
     flushPendingActivation();
-    logLine(`app ready; workspace=${WORKSPACE_DIR}; channel=${CHANNEL}; packaged=${app.isPackaged}; system=${describeSystem({ release: os.release(), electron: process.versions.electron })}`);
+    logLine(`app ready; workspace=${WORKSPACE_DIR}; channel=${CHANNEL}; packaged=${app.isPackaged}; system=${describeSystem({ release: os.release(), electron: process.versions.electron })}; main=${Date.now() - MAIN_LOADED_AT}ms`);
     // 兜底：个别环境下 ready-to-show 不触发，启动后也检查一次首次教程与未读更新说明。
     setTimeout(showPendingTutorial, 1200);
     setTimeout(showPendingChangelog, 1200);
