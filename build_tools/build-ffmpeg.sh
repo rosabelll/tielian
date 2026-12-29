@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # 编译精简版 FFmpeg / FFprobe 并安装到 bin/（各约 2.7~2.9 MB）。
+# 注意：必须静态链接 winpthreads（-static），否则 ffmpeg.exe 依赖 libwinpthread-1.dll，
+# 在没装 MinGW/Git Bash 的电脑上会直接启动失败（yt-dlp 无法合并音视频，留下分离的音轨/视频轨）。
 #
 # 精简策略：本软件只让 yt-dlp 做「音视频流合并 / 转封装（-c copy）」和流探测，
 # 不做转码，因此只编译以下组件：
@@ -33,7 +35,7 @@ cd "$SRC"
   --enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,vp9_metadata,vp9_superframe,vp9_superframe_split,extract_extradata,dump_extradata,null,av1_metadata,opus_metadata,setts \
   --enable-decoder=vp9,av1 \
   --extra-cflags="-Os -ffunction-sections -fdata-sections" \
-  --extra-ldflags="-Wl,--gc-sections -s"
+  --extra-ldflags="-static -static-libgcc -Wl,--gc-sections -s"
 
 make -j"$(nproc 2>/dev/null || echo 4)"
 
