@@ -2,6 +2,8 @@
 
 const { EventEmitter } = require('node:events');
 const { spawn } = require('node:child_process');
+const { Readable, Transform } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const { StringDecoder } = require('node:string_decoder');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -43,6 +45,92 @@ function detectRiskControl(raw) {
 function removeFileQuietly(file) {
   if (!file) return;
   try { fs.unlinkSync(file); } catch { /* ignore */ }
+}
+
+const IMAGE_RETRY_DELAY_MS = 500;
+const MEDIA_FETCH_TIMEOUT_MS = 60000;
+
+// Windows 文件夹/文件名清洗：替换非法字符、压缩空白、去掉结尾的点与空格，并按需截断。
+function sanitizeFileStem(value, maxLen = 50) {
+  let text = String(value || '')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/[\\/:*?"<>|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  text = text.replace(/[. ]+$/g, '');
+  if (maxLen > 0 && text.length > maxLen) text = text.slice(0, maxLen).replace(/[. ]+$/g, '');
+  return text.trim();
+}
+
+// 与视频文件命名保持一致：「标题 [作品ID]」，只是图文保存为同名文件夹。
+function imageFolderBase(title, id, fallbackLabel = '抖音图文') {
+  const clean = sanitizeFileStem(title, 50);
+  const fallback = String(fallbackLabel || '抖音图文').trim() || '抖音图文';
+  return clean ? `${clean} [${id}]` : `${fallback} [${id}]`;
+}
+
+// 图文任务文案.txt 里的作品链接（解析结果没带 webpage_url 时按平台拼）。
+function taskWebUrl(platform, id) {
+  if (!id) return '';
+  if (platform === 'xiaohongshu') return `https://www.xiaohongshu.com/explore/${id}`;
+  if (platform === 'douyin') return `https://www.douyin.com/note/${id}`;
+  return '';
+}
+
+function uniquePath(dir, base, exists = fs.existsSync) {
+  const first = path.join(dir, base);
+  if (!exists(first)) return first;
+  for (let i = 2; i < 1000; i += 1) {
+    const next = path.join(dir, `${base} (${i})`);
+    if (!exists(next)) return next;
+  }
+  return path.join(dir, `${base} (${Date.now()})`);
+}
+
+function extFromContentType(type) {
+  const t = String(type || '').toLowerCase();
+  if (t.includes('image/jpeg') || t.includes('image/jpg')) return 'jpg';
+  if (t.includes('image/png')) return 'png';
+  if (t.includes('image/webp')) return 'webp';
+  if (t.includes('image/gif')) return 'gif';
+  if (t.includes('image/heic')) return 'heic';
+  if (t.includes('image/avif')) return 'avif';
+  if (t.includes('audio/mpeg') || t.includes('audio/mp3')) return 'mp3';
+  if (t.includes('audio/mp4') || t.includes('audio/x-m4a') || t.includes('audio/m4a')) return 'm4a';
+  if (t.includes('audio/aac')) return 'aac';
+  if (t.includes('audio/ogg')) return 'ogg';
+  if (t.includes('audio/wav') || t.includes('audio/x-wav')) return 'wav';
+  if (t.includes('audio/flac')) return 'flac';
+  if (t.includes('video/mp4')) return 'mp4';
+  if (t.includes('video/quicktime')) return 'mov';
+  if (t.includes('video/webm')) return 'webm';
+  return '';
+}
+
+function extFromUrlPath(url) {
+  try {
+    const pathname = new URL(String(url)).pathname.toLowerCase();
+    const m = pathname.match(/\.(jpe?g|png|webp|gif|heic|avif|mp3|m4a|aac|ogg|wav|flac|mp4|mov|webm|m4v)$/);
+    if (m) return m[1] === 'jpeg' ? 'jpg' : m[1];
+  } catch { /* ignore */ }
+  return '';
+}
+
+function mediaExtFor(kind, contentType, url) {
+  const fromType = extFromContentType(contentType);
+  if (fromType) return fromType;
+  const fromUrl = extFromUrlPath(url);
+  if (kind === 'image' && /^(jpg|png|webp|gif|heic|avif)$/.test(fromUrl)) return fromUrl;
+  if (kind === 'audio' && /^(mp3|m4a|aac|ogg|wav|flac)$/.test(fromUrl)) return fromUrl;
+  if (kind === 'video' && /^(mp4|mov|webm|m4v)$/.test(fromUrl)) return fromUrl === 'm4v' ? 'mp4' : fromUrl;
+  return kind === 'audio' ? 'mp3' : (kind === 'video' ? 'mp4' : 'jpg');
+}
+
+function formatSpeedText(bytesPerSecond) {
+  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return '';
+  if (bytesPerSecond >= 1024 * 1024) return `${(bytesPerSecond / 1048576).toFixed(2)} MB/s`;
+  if (bytesPerSecond >= 1024) return `${Math.round(bytesPerSecond / 1024)} KB/s`;
+  return `${Math.round(bytesPerSecond)} B/s`;
 }
 
 // 末尾统一加 /best 兜底：小红书等平台返回的是高分辨率合流格式（竖屏 1080P 的 height 是 1920），
@@ -183,6 +271,12 @@ class DownloadManager extends EventEmitter {
     this.tasks = [];
     this.children = new Map();
     this.pending = new Map();
+    // 图文/图集任务不走 yt-dlp，直接在 Node 内下载图片与音乐。
+    this.imageRuns = new Map();
+    this.imageRetryDelayMs = Number.isFinite(Number(options.imageRetryDelayMs))
+      ? Math.max(0, Number(options.imageRetryDelayMs))
+      : IMAGE_RETRY_DELAY_MS;
+    this.fetchImpl = typeof options.fetchImpl === 'function' ? options.fetchImpl : null;
     this.saveTimer = null;
     this._nextStartAt = 0;
     this._cooldownUntil = 0;
@@ -298,6 +392,8 @@ class DownloadManager extends EventEmitter {
               segment: 0,
               error: typeof task.error === 'string' ? task.error : '',
               errorDetail: typeof task.errorDetail === 'string' ? task.errorDetail : '',
+              kind: task.kind === 'images' ? 'images' : 'video',
+              note: typeof task.note === 'string' ? task.note : '',
               filePath: typeof task.filePath === 'string' ? task.filePath : '',
               downloadDir: typeof task.downloadDir === 'string' ? task.downloadDir : '',
               createdAt: Number(task.createdAt) || Date.now(),
@@ -462,6 +558,9 @@ class DownloadManager extends EventEmitter {
       segment: 0,
       error: '',
       errorDetail: '',
+      kind: 'video',
+      note: '',
+      imageProgress: null,
       filePath: '',
       downloadDir,
       createdAt: createdAt || Date.now(),
@@ -666,7 +765,7 @@ class DownloadManager extends EventEmitter {
 
   _schedule() {
     if (this._shutdown) return;
-    if (this.children.size >= 1 || this.pending.size >= 1) return;
+    if (this.children.size >= 1 || this.pending.size >= 1 || this.imageRuns.size >= 1) return;
     const next = this.tasks
       .filter((task) => task.status === 'queued')
       .sort((a, b) => a.createdAt - b.createdAt)[0];
@@ -701,6 +800,8 @@ class DownloadManager extends EventEmitter {
     task.segment = 0;
     task.error = '';
     task.errorDetail = '';
+    task.note = '';
+    task.imageProgress = null;
     task.finishedAt = 0;
     this._changed();
 
@@ -740,6 +841,17 @@ class DownloadManager extends EventEmitter {
       current.uploader = resolved.uploader || current.uploader;
       current.thumbnail = resolved.thumbnail || current.thumbnail;
       current.duration = resolved.duration || current.duration;
+      if (resolved.kind === 'images') {
+        current.kind = 'images';
+        current.stage = '';
+        current.progress = 0;
+        current.error = '';
+        current.errorDetail = '';
+        current.note = '';
+        this._changed();
+        await this._runImages(current, resolved, token);
+        return;
+      }
       const tmpDir = path.join(path.dirname(this.stateFile), 'tmp');
       fs.mkdirSync(tmpDir, { recursive: true });
       const infoFile = path.join(tmpDir, `${prefix}-${task.id}.json`);
@@ -756,6 +868,330 @@ class DownloadManager extends EventEmitter {
       const detail = String((error && error.stack) || raw);
       this._failTask(current, raw, detail, Boolean(error && error.risk));
       this._afterTaskSettled();
+    }
+  }
+
+  // 下载单个媒体文件（一张图片 / 一段背景音乐）到 targetBase.<ext>；候选 URL 依次尝试，失败整轮重试 1 次。
+  async _fetchToFile(urls, targetBase, headers, run, kind, onProgress) {
+    const doFetch = this.fetchImpl || ((url, init) => fetch(url, init));
+    let lastError = null;
+    const abortedError = () => {
+      const aborted = new Error('已停止');
+      aborted.aborted = true;
+      return aborted;
+    };
+    for (let round = 0; round < 2; round += 1) {
+      for (const url of urls) {
+        if (run.cancelRequested || run.pauseRequested) throw abortedError();
+        let filePath = '';
+        const controller = new AbortController();
+        run.abort = controller;
+        const timeout = setTimeout(() => {
+          try { controller.abort(new Error('timeout')); } catch { /* ignore */ }
+        }, MEDIA_FETCH_TIMEOUT_MS);
+        try {
+          const res = await doFetch(url, { headers, redirect: 'follow', signal: controller.signal });
+          if (!res.ok) {
+            const error = new Error(`HTTP ${res.status}`);
+            error.status = res.status;
+            throw error;
+          }
+          const contentType = String(res.headers.get('content-type') || '');
+          if (/text\/html|application\/json/i.test(contentType)) {
+            const error = new Error('返回了非媒体内容');
+            error.status = res.status;
+            throw error;
+          }
+          if (!res.body) throw new Error('响应没有内容');
+          const ext = mediaExtFor(kind, contentType, url);
+          filePath = `${targetBase}.${ext}`;
+          const total = Number(res.headers.get('content-length')) || 0;
+          let bytes = 0;
+          const counter = new Transform({
+            transform(chunk, _encoding, callback) {
+              if (run.cancelRequested || run.pauseRequested) {
+                callback(abortedError());
+                return;
+              }
+              bytes += chunk.length;
+              if (onProgress) onProgress(bytes, total);
+              callback(null, chunk);
+            },
+          });
+          await pipeline(Readable.fromWeb(res.body), counter, fs.createWriteStream(filePath), { signal: controller.signal });
+          if (!bytes) throw new Error('文件内容为空');
+          return { filePath, ext, bytes };
+        } catch (error) {
+          if (filePath) removeFileQuietly(filePath);
+          if (run.cancelRequested || run.pauseRequested) throw abortedError();
+          if (error && error.aborted) throw error;
+          lastError = error && error.name === 'AbortError' ? new Error('下载超时') : error;
+        } finally {
+          clearTimeout(timeout);
+          if (run.abort === controller) run.abort = null;
+        }
+      }
+      if (round === 0 && this.imageRetryDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, this.imageRetryDelayMs));
+        if (run.cancelRequested || run.pauseRequested) throw abortedError();
+      }
+    }
+    const detail = lastError && lastError.status
+      ? `HTTP ${lastError.status}`
+      : String((lastError && lastError.message) || '网络错误').replace(/^fetch failed$/i, '网络连接失败');
+    const error = new Error(detail);
+    error.detail = detail;
+    error.status = lastError && lastError.status;
+    throw error;
+  }
+
+  // 图文（抖音 / 小红书）：保存为「标题 [作品ID]」文件夹，内含 01.jpg…、（实况图 01_live.mp4）、音乐.mp3、文案.txt；
+  // 先写进 .part 临时目录，全部成功后再改名，失败/暂停/移除不会留下半成品。
+  async _runImages(task, resolved, token) {
+    const run = { abort: null, pauseRequested: false, cancelRequested: false };
+    this.imageRuns.set(task.id, run);
+    const settings = this.getSettings() || {};
+    const rawImages = Array.isArray(resolved.images)
+      ? resolved.images.filter((image) => image && Array.isArray(image.urls) && image.urls.length > 0)
+      : [];
+    const images = rawImages.map((image) => ({
+      urls: image.urls,
+      liveUrls: Array.isArray(image.liveUrls)
+        ? image.liveUrls.filter((url) => typeof url === 'string' && /^https?:\/\//i.test(url))
+        : [],
+    }));
+    const music = resolved.music && Array.isArray(resolved.music.urls) && resolved.music.urls.length > 0 ? resolved.music : null;
+    const headers = resolved.httpHeaders
+      || (resolved.info && resolved.info.http_headers)
+      || { 'User-Agent': 'Mozilla/5.0' };
+    const downloadDir = String(task.downloadDir || settings.downloadDir || '').trim();
+    const folderLabel = resolved.folderLabel || `${task.platformLabel || '抖音'}图文`;
+    const baseName = imageFolderBase(resolved.title || task.title, resolved.id || task.id, folderLabel);
+    const liveCount = images.filter((image) => image.liveUrls.length > 0).length;
+    const totalFiles = images.length + liveCount + (music ? 1 : 0);
+    const currentTask = () => this._find(task.id);
+    let tmpDir = '';
+    let outcome = 'error';
+    let unitsDone = 0;
+    let musicFailed = false;
+    let musicError = '';
+    let liveFailedCount = 0;
+    try {
+      if (!images.length) throw new Error('没有可保存的图文图片');
+      if (!downloadDir) throw new Error('尚未设置保存位置。');
+      fs.mkdirSync(downloadDir, { recursive: true });
+      const plannedDir = uniquePath(downloadDir, baseName);
+      tmpDir = `${plannedDir}.part`;
+      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 80 });
+      fs.mkdirSync(tmpDir, { recursive: true });
+      const padWidth = Math.max(2, String(images.length).length);
+      const emitProgress = (current, force = false) => {
+        const now = Date.now();
+        if (!force && now - (run.lastEmitAt || 0) < 180) return;
+        run.lastEmitAt = now;
+        this.emit('progress', { ...current });
+        this.emit('update', this.snapshot());
+      };
+
+      for (let index = 0; index < images.length; index += 1) {
+        if (run.cancelRequested || run.pauseRequested) {
+          outcome = run.cancelRequested ? 'cancelled' : 'paused';
+          return;
+        }
+        const current = currentTask();
+        if (!current) {
+          outcome = 'cancelled';
+          return;
+        }
+        current.kind = 'images';
+        current.imageProgress = { phase: 'images', done: index, total: images.length, files: totalFiles };
+        current.stage = '';
+        current.speedText = '';
+        current.error = '';
+        current.errorDetail = '';
+        current.note = '';
+        this._changed();
+        const seq = String(index + 1).padStart(padWidth, '0');
+        const startedAt = Date.now();
+        try {
+          const saved = await this._fetchToFile(images[index].urls, path.join(tmpDir, seq), headers, run, 'image', (bytes, total) => {
+            const fraction = total > 0 ? Math.min(1, bytes / Math.max(total, 1)) : 0.5;
+            current.progress = Math.min(99, Math.round(((unitsDone + fraction) / totalFiles) * 100));
+            current.speedText = formatSpeedText(bytes / Math.max(0.05, (Date.now() - startedAt) / 1000));
+            current.downloadedBytes = bytes;
+            current.totalBytes = total;
+            emitProgress(current);
+          });
+          current.downloadedBytes = saved.bytes;
+        } catch (error) {
+          if (error && error.aborted) {
+            outcome = run.cancelRequested ? 'cancelled' : 'paused';
+            return;
+          }
+          const detail = error && error.detail ? error.detail : String((error && error.message) || '网络错误');
+          const wrapped = new Error(`第 ${index + 1}/${images.length} 张图片下载失败（${detail}）`);
+          wrapped.detail = detail;
+          wrapped.status = error && error.status;
+          throw wrapped;
+        }
+        unitsDone += 1;
+        current.progress = Math.min(99, Math.round((unitsDone / totalFiles) * 100));
+        current.speedText = '';
+        this._changed();
+
+        // 实况图动态片段（小红书 Live Photo）属于附加内容：下载失败保留静帧，最后在完成状态里提示。
+        if (images[index].liveUrls.length > 0) {
+          current.imageProgress = { phase: 'live', done: index, total: images.length, files: totalFiles };
+          current.speedText = '';
+          this._changed();
+          const liveStartedAt = Date.now();
+          try {
+            const savedLive = await this._fetchToFile(images[index].liveUrls, path.join(tmpDir, `${seq}_live`), headers, run, 'video', (bytes, total) => {
+              const fraction = total > 0 ? Math.min(1, bytes / Math.max(total, 1)) : 0.5;
+              current.progress = Math.min(99, Math.round(((unitsDone + fraction) / totalFiles) * 100));
+              current.speedText = formatSpeedText(bytes / Math.max(0.05, (Date.now() - liveStartedAt) / 1000));
+              current.downloadedBytes = bytes;
+              current.totalBytes = total;
+              emitProgress(current);
+            });
+            current.downloadedBytes = savedLive.bytes;
+          } catch (error) {
+            if (error && error.aborted) {
+              outcome = run.cancelRequested ? 'cancelled' : 'paused';
+              return;
+            }
+            liveFailedCount += 1;
+          }
+          unitsDone += 1;
+          current.progress = Math.min(99, Math.round((unitsDone / totalFiles) * 100));
+          current.speedText = '';
+          this._changed();
+        }
+      }
+
+      if (music) {
+        if (run.cancelRequested || run.pauseRequested) {
+          outcome = run.cancelRequested ? 'cancelled' : 'paused';
+          return;
+        }
+        const current = currentTask();
+        if (!current) {
+          outcome = 'cancelled';
+          return;
+        }
+        current.imageProgress = { phase: 'music', done: images.length, total: images.length, files: totalFiles };
+        current.speedText = '';
+        this._changed();
+        const startedAt = Date.now();
+        try {
+          const saved = await this._fetchToFile(music.urls, path.join(tmpDir, '音乐'), headers, run, 'audio', (bytes, total) => {
+            const fraction = total > 0 ? Math.min(1, bytes / Math.max(total, 1)) : 0.5;
+            current.progress = Math.min(99, Math.round(((unitsDone + fraction) / totalFiles) * 100));
+            current.speedText = formatSpeedText(bytes / Math.max(0.05, (Date.now() - startedAt) / 1000));
+            current.downloadedBytes = bytes;
+            current.totalBytes = total;
+            emitProgress(current);
+          });
+          current.downloadedBytes = saved.bytes;
+        } catch (error) {
+          if (error && error.aborted) {
+            outcome = run.cancelRequested ? 'cancelled' : 'paused';
+            return;
+          }
+          // 背景音乐属于附加内容：下载失败不丢图片，任务仍算成功，在完成状态里提示。
+          musicFailed = true;
+          musicError = error && error.detail ? error.detail : String((error && error.message) || '网络错误');
+        }
+      }
+
+      if (run.cancelRequested || run.pauseRequested) {
+        outcome = run.cancelRequested ? 'cancelled' : 'paused';
+        return;
+      }
+      const current = currentTask();
+      if (!current) {
+        outcome = 'cancelled';
+        return;
+      }
+
+      // 文案.txt：标题、作者、链接与完整文案，方便以后回看。
+      try {
+        const lines = [];
+        if (resolved.title) lines.push(`标题：${resolved.title}`);
+        if (resolved.uploader) lines.push(`作者：${resolved.uploader}`);
+        const link = resolved.webpageUrl || (resolved.info && resolved.info.webpage_url) || taskWebUrl(task.platform, resolved.id);
+        if (link) lines.push(`链接：${link}`);
+        const description = String((resolved.info && resolved.info.description) || '').trim();
+        if (description) lines.push('', description);
+        if (liveFailedCount > 0) lines.push('', `（有 ${liveFailedCount} 段实况动图未能保存，已保留静帧图片。）`);
+        if (musicFailed) lines.push('', `（背景音乐未能保存：${musicError}）`);
+        fs.writeFileSync(path.join(tmpDir, '文案.txt'), `${lines.join('\r\n')}\r\n`, 'utf8');
+      } catch (error) {
+        const wrapped = new Error(`写入文案失败（${error.code || error.message || '磁盘错误'}）`);
+        wrapped.detail = String((error && error.message) || error);
+        throw wrapped;
+      }
+
+      // 全部成功后再改名为正式文件夹。
+      const finalDir = uniquePath(downloadDir, baseName);
+      try {
+        fs.renameSync(tmpDir, finalDir);
+      } catch (error) {
+        const wrapped = new Error(`保存文件夹失败（${error.code || error.message || '磁盘错误'}）`);
+        wrapped.detail = String((error && error.message) || error);
+        throw wrapped;
+      }
+      tmpDir = '';
+      current.filePath = finalDir;
+      current.kind = 'images';
+      current.status = 'done';
+      current.progress = 100;
+      current.speedText = '';
+      current.etaText = '';
+      current.stage = '';
+      current.imageProgress = null;
+      current.error = '';
+      const notes = [];
+      if (liveFailedCount > 0) notes.push(`${liveFailedCount} 段实况动图未能保存`);
+      if (musicFailed) notes.push('音乐未能保存');
+      current.errorDetail = musicFailed ? `音乐未能保存：${musicError}` : (liveFailedCount > 0 ? `实况动图未能保存 ${liveFailedCount} 段` : '');
+      current.note = notes.join('，');
+      current.finishedAt = Date.now();
+      outcome = 'done';
+      this._changed();
+      this._saveNow();
+      this.emit('completed', { ...current });
+    } catch (error) {
+      if (run.cancelRequested || run.pauseRequested) {
+        outcome = run.cancelRequested ? 'cancelled' : 'paused';
+      } else {
+        outcome = 'error';
+        const current = currentTask();
+        if (current) {
+          const raw = String((error && error.message) || '图文下载失败');
+          const detail = String((error && error.detail) || raw);
+          if (detectRiskControl(`${raw}\n${detail}`) && settings.riskCooldown !== false) {
+            this._failTask(current, raw, detail, true);
+          } else {
+            current.status = 'error';
+            current.speedText = '';
+            current.etaText = '';
+            current.stage = '';
+            current.imageProgress = null;
+            current.error = raw;
+            current.errorDetail = detail.slice(-1500);
+            this._changed();
+            this._saveNow();
+          }
+        }
+      }
+    } finally {
+      if (tmpDir) {
+        try { fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }); } catch { /* ignore */ }
+      }
+      this.imageRuns.delete(task.id);
+      if (outcome === 'paused' || outcome === 'cancelled') this._schedule();
+      else this._afterTaskSettled();
     }
   }
 
@@ -934,6 +1370,21 @@ class DownloadManager extends EventEmitter {
       this._changed();
       return { ok: true };
     }
+    const imageRun = this.imageRuns.get(id);
+    if (task.status === 'downloading' && imageRun) {
+      imageRun.pauseRequested = true;
+      if (imageRun.abort) {
+        try { imageRun.abort.abort(); } catch { /* ignore */ }
+      }
+      task.status = 'paused';
+      task.progress = 0;
+      task.speedText = '';
+      task.etaText = '';
+      task.stage = '';
+      task.imageProgress = null;
+      this._changed();
+      return { ok: true };
+    }
     const controller = this.children.get(id);
     if (task.status === 'downloading' && controller) {
       controller.pauseRequested = true;
@@ -978,10 +1429,17 @@ class DownloadManager extends EventEmitter {
       controller.cancelRequested = true;
       terminateTree(controller.child);
     }
+    const imageRun = this.imageRuns.get(id);
+    if (imageRun) {
+      imageRun.cancelRequested = true;
+      if (imageRun.abort) {
+        try { imageRun.abort.abort(); } catch { /* ignore */ }
+      }
+    }
     this.tasks.splice(index, 1);
     this._changed();
     this._saveNow();
-    if (!controller) this._schedule();
+    if (!controller && !imageRun) this._schedule();
     return { ok: true };
   }
 
@@ -993,6 +1451,12 @@ class DownloadManager extends EventEmitter {
     for (const controller of this.children.values()) {
       controller.cancelRequested = true;
       terminateTree(controller.child);
+    }
+    for (const run of this.imageRuns.values()) {
+      run.cancelRequested = true;
+      if (run.abort) {
+        try { run.abort.abort(); } catch { /* ignore */ }
+      }
     }
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
@@ -1013,5 +1477,10 @@ module.exports = {
   browserNameFor,
   parseProgressLine,
   parseCookieArgs,
+  sanitizeFileStem,
+  imageFolderBase,
+  taskWebUrl,
+  uniquePath,
+  mediaExtFor,
   PLATFORM_META,
 };

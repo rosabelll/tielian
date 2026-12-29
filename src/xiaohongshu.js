@@ -66,9 +66,103 @@ function cookieHeaderFromFile(cookieFile) {
 }
 
 /**
+ * Turn the JS object literal inside `window.__INITIAL_STATE__` into strict
+ * JSON: the SSR page now also contains `new Map([...])` / `new Set([...])`
+ * and bare `undefined` / `NaN` values. Strings are copied verbatim so any
+ * `undefined` or `new Map` text inside them stays untouched.
+ */
+function sanitizeStateLiteral(raw) {
+  const text = String(raw || '');
+  const len = text.length;
+  const isWordChar = (ch) => !!ch && /[\w$]/.test(ch);
+  // Recursively parse the argument list of `new Map(...)` / `new Set(...)`.
+  const parseArgs = (innerText) => {
+    const args = sanitizeStateLiteral(innerText).trim();
+    if (!args) return null;
+    try {
+      return JSON.parse(args);
+    } catch {
+      return null;
+    }
+  };
+  let out = '';
+  let i = 0;
+  while (i < len) {
+    const ch = text[i];
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < len) {
+        if (text[j] === '\\') j += 2;
+        else if (text[j] === '"') { j += 1; break; }
+        else j += 1;
+      }
+      out += text.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (text.startsWith('new', i) && !isWordChar(text[i - 1])) {
+      const m = text.slice(i).match(/^new\s+(Map|Set|WeakMap|WeakSet|Date)\s*\(/);
+      if (m) {
+        // Find the matching close paren, skipping strings and nested parens.
+        let j = i + m[0].length;
+        let depth = 1;
+        let inString = false;
+        let escaped = false;
+        while (j < len && depth > 0) {
+          const c = text[j];
+          if (inString) {
+            if (escaped) escaped = false;
+            else if (c === '\\') escaped = true;
+            else if (c === '"') inString = false;
+          } else if (c === '"') {
+            inString = true;
+          } else if (c === '(') {
+            depth += 1;
+          } else if (c === ')') {
+            depth -= 1;
+          }
+          j += 1;
+        }
+        const inner = depth === 0 ? text.slice(i + m[0].length, j - 1) : '';
+        const kind = m[1];
+        let replacement = 'null';
+        if (kind === 'Map' || kind === 'WeakMap') {
+          const parsed = parseArgs(inner);
+          replacement = parsed && Array.isArray(parsed)
+            ? JSON.stringify(Object.fromEntries(parsed.filter((pair) => Array.isArray(pair) && pair.length >= 2)))
+            : (parsed && typeof parsed === 'object' ? JSON.stringify(parsed) : '{}');
+        } else if (kind === 'Set' || kind === 'WeakSet') {
+          const parsed = parseArgs(inner);
+          replacement = parsed && Array.isArray(parsed) ? JSON.stringify(parsed) : '[]';
+        }
+        out += replacement;
+        i = j;
+        continue;
+      }
+    }
+    if (/[A-Za-z_$]/.test(ch) && !isWordChar(text[i - 1])) {
+      const m = text.slice(i).match(/^[A-Za-z_$][\w$]*/);
+      const word = m[0];
+      if (!isWordChar(text[i + word.length])
+        && (word === 'undefined' || word === 'NaN' || word === 'Infinity')) {
+        out += 'null';
+        i += word.length;
+        continue;
+      }
+      out += word;
+      i += word.length;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+/**
  * Extract `window.__INITIAL_STATE__` from the Xiaohongshu SSR HTML.
  * The payload is JavaScript (not strict JSON) and often contains bare
- * `undefined` / `NaN` values, so fall back to cleaning those up.
+ * `undefined` / `NaN` / `new Map()` values, so fall back to cleaning those up.
  */
 function extractInitialState(html) {
   const text = String(html || '');
@@ -108,12 +202,7 @@ function extractInitialState(html) {
     return JSON.parse(raw);
   } catch { /* clean JS-only literals below */ }
   try {
-    const cleaned = raw
-      .replace(/:\s*undefined(?=\s*[,}])/g, ':null')
-      .replace(/:\s*NaN(?=\s*[,}])/g, ':null')
-      .replace(/,\s*undefined(?=\s*[,}\]])/g, ',null')
-      .replace(/\[\s*undefined(?=\s*[,\]])/g, '[null');
-    return JSON.parse(cleaned);
+    return JSON.parse(sanitizeStateLiteral(raw));
   } catch {
     return null;
   }
@@ -235,6 +324,187 @@ function cleanTitleLine(text) {
     .find(Boolean) || '';
 }
 
+// 状态里的 URL 偶尔带字面量 \u002F 转义或 HTML 实体，统一还原。
+function normalizeStateUrl(value) {
+  return String(value || '')
+    .replace(/\\u002[fF]/g, '/')
+    .replace(/&amp;/g, '&')
+    .trim();
+}
+
+// 图文笔记每条 imageList 的图片地址：原图字段 → 默认图 → infoList 场景图 → 预览图 → fileId 原图通道（兜底）。
+function collectImageUrls(image) {
+  const urls = [];
+  const add = (value) => {
+    const text = normalizeStateUrl(value);
+    if (/^https?:\/\//i.test(text) && !urls.includes(text)) urls.push(text);
+  };
+  if (!image) return urls;
+  if (typeof image === 'string') {
+    add(image);
+    return urls;
+  }
+  if (typeof image !== 'object') return urls;
+  const infoList = Array.isArray(image.infoList) ? image.infoList : [];
+  const infoUrlFor = (scene) => {
+    const hit = infoList.find((item) => item && String(item.imageScene || '').toUpperCase() === scene);
+    return hit ? hit.url : '';
+  };
+  // 网页端签名图只有 1080–1439 宽（SNS 压缩图）；ci.xiaohongshu.com 按 fileId 取未压缩原图，
+  // 优先使用，失败时下载器会按顺序回退到压缩图候选。
+  const fileId = String(image.fileId || image.file_id || '').trim();
+  if (fileId && /^[\w.-]+$/.test(fileId)) {
+    add(`https://ci.xiaohongshu.com/${fileId}?imageView2/2/w/0/format/png`);
+  }
+  add(image.url);
+  add(image.urlDefault);
+  add(infoUrlFor('WB_DFT'));
+  for (const item of infoList) {
+    if (item && typeof item === 'object') add(item.url);
+  }
+  add(image.urlPre);
+  if (Array.isArray(image.urlList)) image.urlList.forEach(add);
+  return urls;
+}
+
+// 从 stream/media/masterUrl 等结构里收集视频流地址（图文实况与背景音乐共用）。
+function collectStreamUrls(holder, { allowPlainUrl = false } = {}) {
+  const urls = [];
+  const add = (value) => {
+    const text = normalizeStateUrl(value);
+    if (/^https?:\/\//i.test(text) && !urls.includes(text)) urls.push(text);
+  };
+  if (!holder) return urls;
+  if (typeof holder === 'string') {
+    add(holder);
+    return urls;
+  }
+  if (typeof holder !== 'object') return urls;
+  const streams = [];
+  if (holder.media && holder.media.stream) streams.push(holder.media.stream);
+  if (holder.stream) streams.push(holder.stream);
+  for (const stream of streams) {
+    if (!stream || typeof stream !== 'object') continue;
+    for (const list of Object.values(stream)) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        add(item.masterUrl || item.master_url || item.url);
+        const backups = item.backupUrls || item.backup_urls || item.backupUrl;
+        if (Array.isArray(backups)) backups.forEach(add);
+        else if (backups) add(backups);
+      }
+    }
+  }
+  add(holder.masterUrl || holder.master_url || holder.playUrl || holder.play_url);
+  if (allowPlainUrl) add(holder.url);
+  const backups = holder.backupUrls || holder.backup_urls || holder.urls;
+  if (Array.isArray(backups)) backups.forEach(add);
+  else if (typeof backups === 'string') add(backups);
+  return urls;
+}
+
+// 实况图（live photo）：image.livePhoto 为真且 image.stream.h264 里有动态视频流；失败不影响静帧保存。
+function collectLiveUrls(image) {
+  if (!image || typeof image !== 'object') return [];
+  const flag = image.livePhoto !== undefined ? image.livePhoto : image.live_photo;
+  if (flag === false) return [];
+  const holders = [image];
+  if (image.video && typeof image.video === 'object') holders.push(image.video);
+  for (const key of ['livePhoto', 'live_photo']) {
+    if (image[key] && typeof image[key] === 'object') holders.push(image[key]);
+  }
+  const urls = [];
+  for (const holder of holders) {
+    for (const url of collectStreamUrls(holder)) {
+      if (!urls.includes(url)) urls.push(url);
+    }
+  }
+  return urls;
+}
+
+// 图文笔记背景音乐（部分笔记带配乐/音频）：兼容 music/audio 对象与 url/urlList/playUrl 等字段。
+function buildXiaohongshuMusic(note) {
+  if (!note || typeof note !== 'object') return null;
+  const holders = [
+    note.music,
+    note.audio,
+    note.musicInfo,
+    note.video && note.video.media && note.video.media.audio,
+    note.video && note.video.audio,
+  ];
+  const urls = [];
+  for (const holder of holders) {
+    for (const url of collectStreamUrls(holder, { allowPlainUrl: true })) {
+      if (!urls.includes(url)) urls.push(url);
+    }
+  }
+  if (!urls.length) return null;
+  const music = (note.music && typeof note.music === 'object' ? note.music : {}) || {};
+  const title = String(music.title || music.name || '').trim().slice(0, 80);
+  const authorHolder = music.author || music.artist || '';
+  const author = typeof authorHolder === 'string'
+    ? authorHolder.trim().slice(0, 80)
+    : String((authorHolder && authorHolder.name) || '').trim().slice(0, 80);
+  return { urls, title, author };
+}
+
+function buildXiaohongshuImageInfo(note, id) {
+  const rawImages = Array.isArray(note && note.imageList) ? note.imageList : [];
+  const images = [];
+  for (const raw of rawImages) {
+    const urls = collectImageUrls(raw);
+    if (!urls.length) continue;
+    const image = {
+      urls,
+      width: Number(raw && raw.width) || 0,
+      height: Number(raw && raw.height) || 0,
+    };
+    const liveUrls = collectLiveUrls(raw);
+    if (liveUrls.length) image.liveUrls = liveUrls;
+    images.push(image);
+  }
+  if (!images.length) return null;
+  const desc = String(note.desc || '').trim();
+  const title = (String(note.title || '').trim() || cleanTitleLine(desc) || `小红书图文 ${id}`).slice(0, 200);
+  const user = note.user || {};
+  const uploader = String(user.nickname || user.nickName || user.name || '').trim().slice(0, 80);
+  const uid = String(user.userId || user.user_id || user.id || '').trim();
+  const thumbnail = pickImageUrl(note.cover) || pickImageUrl(note.imageList);
+  const music = buildXiaohongshuMusic(note);
+  // 图片 / 实况 / 音乐都走 xhscdn，与浏览器访问一致带 Referer。
+  const httpHeaders = { 'User-Agent': UA, Referer: REFERER };
+  const info = {
+    _type: 'images',
+    id,
+    title,
+    description: desc,
+    uploader,
+    uploader_id: uid,
+    duration: 0,
+    thumbnail,
+    webpage_url: `https://www.xiaohongshu.com/explore/${id}`,
+    extractor: 'Xiaohongshu',
+    extractor_key: 'Xiaohongshu',
+    http_headers: httpHeaders,
+    images: images.map((image) => image.urls),
+    music: music ? music.urls : [],
+  };
+  return {
+    kind: 'images',
+    info,
+    id,
+    title,
+    uploader,
+    thumbnail,
+    duration: 0,
+    httpHeaders,
+    images,
+    music,
+    folderLabel: '小红书图文',
+  };
+}
+
 function buildXiaohongshuInfo(note, fallbackId = '') {
   if (!note || typeof note !== 'object') {
     return { ok: false, error: '没有找到这条小红书笔记，可能已失效或被删除。' };
@@ -244,6 +514,16 @@ function buildXiaohongshuInfo(note, fallbackId = '') {
     return { ok: false, error: '没有识别到小红书笔记 ID，请确认复制的是完整的分享链接。' };
   }
   const video = note.video || {};
+  const formats = collectVideoFormats(note);
+  if (formats.length === 0) {
+    const looksLikeVideo = note.type === 'video' || video.masterUrl || video.url || video.media;
+    if (!looksLikeVideo) {
+      const imageInfo = buildXiaohongshuImageInfo(note, id);
+      if (imageInfo) return { ok: true, ...imageInfo };
+      return { ok: false, error: '这条小红书笔记里没有找到可保存的图片或视频。' };
+    }
+    return { ok: false, error: '没有拿到可用的小红书视频播放地址，请稍后重试。' };
+  }
   const desc = String(note.desc || '').trim();
   const title = String(note.title || '').trim() || cleanTitleLine(desc) || `小红书视频 ${id}`;
   const user = note.user || {};
@@ -252,18 +532,6 @@ function buildXiaohongshuInfo(note, fallbackId = '') {
   const thumbnail = pickImageUrl(video.cover) || pickImageUrl(video.image) || pickImageUrl(note.imageList);
   const rawDuration = Number(video.duration) || Number(note.duration) || 0;
   const duration = rawDuration > 3600 ? Math.round(rawDuration / 1000) : Math.round(rawDuration);
-  const formats = collectVideoFormats(note);
-
-  if (formats.length === 0) {
-    const looksLikeVideo = note.type === 'video' || video.masterUrl || video.url || video.media;
-    return {
-      ok: false,
-      error: looksLikeVideo
-        ? '没有拿到可用的小红书视频播放地址，请稍后重试。'
-        : '这条小红书笔记是图文内容，暂不支持下载。',
-    };
-  }
-
   const httpHeaders = { 'User-Agent': UA, Referer: REFERER };
   for (const format of formats) format.http_headers = httpHeaders;
 
@@ -464,8 +732,13 @@ module.exports = {
   xiaohongshuIdFromUrl,
   cookieHeaderFromFile,
   extractInitialState,
+  sanitizeStateLiteral,
   pickNoteFromState,
   collectVideoFormats,
+  collectImageUrls,
+  collectLiveUrls,
+  buildXiaohongshuMusic,
+  buildXiaohongshuImageInfo,
   buildXiaohongshuInfo,
   resolveXhsShortLink,
   resolveXiaohongshuVideo,

@@ -284,7 +284,7 @@
     });
   }
 
-  function actionButtons(status) {
+  function actionButtons(task) { const status = task && task.status;
     const remove = `<button class="task-btn danger" type="button" data-action="remove" title="移除任务${status === 'downloading' || status === 'queued' || status === 'pausing' ? '并停止下载' : ''}" aria-label="移除任务">${ICONS.remove}</button>`;
     if (status === 'downloading' || status === 'queued') {
       return `<button class="task-btn" type="button" data-action="pause" title="暂停下载" aria-label="暂停下载">${ICONS.pause}</button>${remove}`;
@@ -296,7 +296,8 @@
       return `<button class="task-btn retry" type="button" data-action="retry" title="重试下载" aria-label="重试下载">${ICONS.retry}<span>重试</span></button>${remove}`;
     }
     if (status === 'done') {
-      return `<button class="task-btn open" type="button" data-action="open" title="打开视频文件" aria-label="打开视频文件">${ICONS.open}</button><button class="task-btn folder" type="button" data-action="folder" title="在文件夹中显示" aria-label="在文件夹中显示">${ICONS.folder}</button><button class="task-btn again" type="button" data-action="redownload" title="再次下载" aria-label="再次下载">${ICONS.retry}</button>${remove}`;
+      const openTip = task && task.kind === 'images' ? '打开文件夹' : '打开视频文件';
+      return `<button class="task-btn open" type="button" data-action="open" title="${openTip}" aria-label="${openTip}">${ICONS.open}</button><button class="task-btn folder" type="button" data-action="folder" title="在文件夹中显示" aria-label="在文件夹中显示">${ICONS.folder}</button><button class="task-btn again" type="button" data-action="redownload" title="再次下载" aria-label="再次下载">${ICONS.retry}</button>${remove}`;
     }
     return remove;
   }
@@ -307,6 +308,18 @@
       case 'queued':
         return '排队中，马上开始';
       case 'downloading': {
+        if (task.kind === 'images') {
+          if (task.stage === 'resolving') return '正在解析图文信息…';
+          const imageInfo = task.imageProgress || {};
+          const imageTotal = Number(imageInfo.total) || 0;
+          const imageDone = Math.min(Number(imageInfo.done) || 0, imageTotal);
+          const imagePhase = imageInfo.phase === 'music'
+            ? '正在保存音乐'
+            : (imageInfo.phase === 'live'
+              ? '正在保存实况图'
+              : (imageTotal ? `正在保存图片 ${Math.min(imageDone + 1, imageTotal)}/${imageTotal}` : '正在保存图文'));
+          return [imagePhase, percent > 0 ? `${percent}%` : '', normalizeSpeed(task.speedText)].filter(Boolean).join(' · ');
+        }
         const music = isMusicPlatform(task.platform);
         if (task.stage === 'resolving') return music ? '正在解析歌曲信息…' : '正在解析视频信息…';
         if (task.stage === 'merging') return music ? '正在整理音频…' : '正在合并音视频…';
@@ -329,7 +342,8 @@
         return task.error || '下载失败，请重试';
       case 'done': {
         const folder = parentName(task.filePath || task.downloadDir);
-        return folder ? `已保存到「${folder}」` : '已保存到本地';
+        const savedText = folder ? `已保存到「${folder}」` : '已保存到本地';
+        return task.note ? `${savedText} · ${task.note}` : savedText;
       }
       default:
         return '';
@@ -350,7 +364,7 @@
       wrap.append(art, el('strong', '', '还没有已完成的任务'), el('span', '', '下载完成后，文件会出现在这里，方便随时打开所在文件夹。'));
     } else {
       art.innerHTML = '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 9v21m0 0-7.5-7.5M24 30l7.5-7.5"/><path d="M10 31.5v3.2A4.3 4.3 0 0 0 14.3 39h19.4a4.3 4.3 0 0 0 4.3-4.3v-3.2"/><path d="M11 12.5 9.2 10.7M37 12.5l1.8-1.8"/></svg>';
-      wrap.append(art, el('strong', '', '下载队列是空的'), el('span', '', '复制视频或网易云音乐分享链接，粘贴到上面的输入框即可开始。'));
+      wrap.append(art, el('strong', '', '下载队列是空的'), el('span', '', '复制视频、图文或网易云音乐分享链接，粘贴到上面的输入框即可开始。'));
     }
     return wrap;
   }
@@ -389,7 +403,7 @@
     const head = el('div', 'task-head');
     const title = el('h3', 'task-title');
     const buttons = el('div', 'task-buttons');
-    buttons.innerHTML = actionButtons(task.status);
+    buttons.innerHTML = actionButtons(task);
     head.append(title, buttons);
 
     const statusRow = el('div', 'task-status-row');
@@ -532,7 +546,7 @@
 
     if (state.phase === 'empty') {
       const card = el('div', 'preview-card empty');
-      card.innerHTML = '<div class="preview-empty-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 13.5a4 4 0 0 0 5.65 0l2.6-2.6a4 4 0 0 0-5.65-5.65l-1.3 1.3"/><path d="M13.5 10.5a4 4 0 0 0-5.65 0l-2.6 2.6a4 4 0 0 0 5.65 5.65l1.3-1.3"/></svg></div><div class="preview-empty-copy"><strong>粘贴链接，自动识别</strong><span>支持 B站、抖音、小红书视频与网易云音乐，识别后选择清晰度即可保存</span></div>';
+      card.innerHTML = '<div class="preview-empty-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 13.5a4 4 0 0 0 5.65 0l2.6-2.6a4 4 0 0 0-5.65-5.65l-1.3 1.3"/><path d="M13.5 10.5a4 4 0 0 0-5.65 0l-2.6 2.6a4 4 0 0 0 5.65 5.65l1.3-1.3"/></svg></div><div class="preview-empty-copy"><strong>粘贴链接，自动识别</strong><span>支持 B站、抖音、小红书（含图文）与网易云音乐，识别后选择清晰度即可保存</span></div>';
       container.append(card);
       return;
     }

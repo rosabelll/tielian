@@ -1392,9 +1392,10 @@ function notifyCompleted(task) {
   if (!Notification.isSupported()) return;
   try {
     const music = task && task.platform === 'netease';
+    const images = task && task.kind === 'images';
     const notification = new Notification({
-      title: music ? '音乐已保存' : '视频已保存',
-      body: task.title || (music ? '歌曲下载完成' : '视频下载完成'),
+      title: music ? '音乐已保存' : (images ? '图文已保存' : '视频已保存'),
+      body: task.title || (music ? '歌曲下载完成' : (images ? '图文下载完成' : '视频下载完成')),
       icon: ICON_PATH,
       silent: false,
     });
@@ -1663,10 +1664,10 @@ function registerIpc() {
   });
   ipcMain.handle('task:open-file', async (_event, id) => {
     const task = manager.snapshot().find((item) => item.id === String(id));
-    if (!task || !task.filePath) return { ok: false, error: '找不到已保存的视频文件。' };
-    if (!fs.existsSync(task.filePath)) return { ok: false, error: '视频文件已被移动或删除。' };
+    if (!task || !task.filePath) return { ok: false, error: '找不到已保存的文件。' };
+    if (!fs.existsSync(task.filePath)) return { ok: false, error: '文件已被移动或删除。' };
     const error = await shell.openPath(task.filePath);
-    return error ? { ok: false, error: '无法打开视频文件。' } : { ok: true };
+    return error ? { ok: false, error: '无法打开文件。' } : { ok: true };
   });
   ipcMain.handle('task:redownload', (_event, id) => {
     const task = manager.snapshot().find((item) => item.id === String(id));
@@ -1840,7 +1841,7 @@ function startPrimary() {
         kind: 'done',
         label: '已完成',
         percent: 100,
-        title: task && task.title ? task.title : '视频已保存',
+        title: task && task.title ? task.title : (task && task.kind === 'images' ? '图文已保存' : '视频已保存'),
         platform: task && task.platform ? task.platform : 'bilibili',
         until: Date.now() + BAR_FLASH_MS,
       };

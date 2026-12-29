@@ -16,6 +16,7 @@ const {
   extractInitialState,
   pickNoteFromState,
   buildXiaohongshuInfo,
+  buildXiaohongshuImageInfo,
   resolveXhsShortLink,
   resolveXiaohongshuVideo,
   LOGIN_URL,
@@ -151,6 +152,31 @@ test('SSR __INITIAL_STATE__ 提取兼容 PC 与移动 H5 结构、裸 undefined'
   assert.equal(pickNoteFromState(null, NOTE_ID), null);
 });
 
+test('SSR __INITIAL_STATE__ 兼容 new Map / new Set / new Date 等 JS 字面量', () => {
+  const raw = '<script>window.__INITIAL_STATE__='
+    + '{"AiNoteDetailStore":{"noteDetailMap":new Map([["k",{"v":1}]])},'
+    + '"reason":{"pendingNoteIds":new Set(["a","b"]),"empty":new Set([])},'
+    + '"flag":undefined,"text":"undefined and new Map() stay",'
+    + '"created":new Date(1700000000000),"note":{"noteDetailMap":{}}}</script>';
+  const parsed = extractInitialState(raw);
+  assert.ok(parsed);
+  assert.deepEqual(parsed.AiNoteDetailStore.noteDetailMap, { k: { v: 1 } });
+  assert.deepEqual(parsed.reason.pendingNoteIds, ['a', 'b']);
+  assert.deepEqual(parsed.reason.empty, []);
+  assert.equal(parsed.flag, null);
+  assert.equal(parsed.text, 'undefined and new Map() stay');
+  assert.equal(parsed.created, null);
+
+  // 回归：真实页面里 `"noteDetailMap":new Map([])`、`"pendingNoteIds":new Set([])` 会让 JSON.parse 失败
+  const html = '<script>window.__INITIAL_STATE__={"note":{"noteDetailMap":{"' + NOTE_ID + '":'
+    + '{"note":{"noteId":"' + NOTE_ID + '","type":"normal","title":"图文笔记","imageList":[{"fileId":"abc","urlDefault":"https://sns-webpic-qc.xhscdn.com/a.jpg"}]}}}},'
+    + '"AiChatHandoffStore":{"noteDetailMap":new Map([])},'
+    + '"chat":{"reason":{"pendingNoteIds":new Set([])}}}</script>';
+  const state = extractInitialState(html);
+  assert.ok(state);
+  assert.equal(pickNoteFromState(state, NOTE_ID).title, '图文笔记');
+});
+
 test('小红书笔记构造视频信息：多清晰度流、originVideoKey 与图文/无地址提示', () => {
   const built = buildXiaohongshuInfo(pcNote(), NOTE_ID);
   assert.equal(built.ok, true);
@@ -189,8 +215,13 @@ test('小红书笔记构造视频信息：多清晰度流、originVideoKey 与�
   assert.equal(keyOnly.info.formats[0].url, 'https://sns-video-bd.xhscdn.com/spectrum/abc123.mp4');
 
   const imageNote = buildXiaohongshuInfo({ noteId: NOTE_ID, type: 'normal', imageList: [{ urlDefault: 'https://sns-img-bd.xhscdn.com/a.jpg' }] });
-  assert.equal(imageNote.ok, false);
-  assert.match(imageNote.error, /图文内容/);
+  assert.equal(imageNote.ok, true);
+  assert.equal(imageNote.kind, 'images');
+  assert.equal(imageNote.images[0].urls[0], 'https://sns-img-bd.xhscdn.com/a.jpg');
+
+  const emptyNote = buildXiaohongshuInfo({ noteId: NOTE_ID, type: 'normal', imageList: [] });
+  assert.equal(emptyNote.ok, false);
+  assert.match(emptyNote.error, /没有找到可保存/);
 
   const noUrl = buildXiaohongshuInfo({ noteId: NOTE_ID, type: 'video', video: {} });
   assert.equal(noUrl.ok, false);
@@ -199,6 +230,89 @@ test('小红书笔记构造视频信息：多清晰度流、originVideoKey 与�
   const noId = buildXiaohongshuInfo({ type: 'video' });
   assert.equal(noId.ok, false);
   assert.match(noId.error, /笔记 ID/);
+});
+
+test('小红书图文笔记：图片地址优先级、实况动图、背景音乐与回退标题', () => {
+  const note = {
+    noteId: NOTE_ID,
+    type: 'normal',
+    desc: '周末去处推荐\n#周末 #citywalk',
+    user: { userId: 'u9', nickname: '小鹿' },
+    imageList: [
+      {
+        url: 'https://sns-img-qc.xhscdn.com/origin1',
+        urlDefault: 'https://sns-webpic-qc.xhscdn.com/default1!nd_dft_wlteh_webp_3',
+        urlPre: 'https://sns-webpic-qc.xhscdn.com/pre1!nd_prv_wlteh_webp_3',
+        infoList: [
+          { imageScene: 'WB_PRV', url: 'https://sns-webpic-qc.xhscdn.com/prv1' },
+          { imageScene: 'WB_DFT', url: 'https://sns-webpic-qc.xhscdn.com/dft1' },
+        ],
+        fileId: '1040g2sg31abc',
+        width: 1440,
+        height: 1920,
+      },
+      {
+        urlDefault: 'https://sns-webpic-qc.xhscdn.com/default2!nd_dft_wlteh_webp_3',
+        livePhoto: true,
+        stream: {
+          h264: [
+            { masterUrl: 'https://sns-video-bd.xhscdn.com/live2.mp4', backupUrls: ['https://sns-video-bd.xhscdn.com/live2-bak.mp4'] },
+          ],
+        },
+      },
+      { urlDefault: '\\u002F\\u002Fbad' },
+    ],
+    music: { title: '夏日漫步', artist: { name: '乐队A' }, playUrl: 'https://sns-video-bd.xhscdn.com/bgm.m4a' },
+  };
+  const imageOnly = buildXiaohongshuImageInfo(note, NOTE_ID);
+  assert.ok(imageOnly);
+  assert.equal(imageOnly.kind, 'images');
+  assert.equal(imageOnly.folderLabel, '小红书图文');
+  assert.equal(imageOnly.title, '周末去处推荐');
+  assert.equal(imageOnly.uploader, '小鹿');
+  assert.equal(imageOnly.thumbnail, 'https://sns-webpic-qc.xhscdn.com/default1!nd_dft_wlteh_webp_3');
+  assert.equal(imageOnly.images.length, 2);
+  assert.deepEqual(imageOnly.images[0].urls, [
+    'https://ci.xiaohongshu.com/1040g2sg31abc?imageView2/2/w/0/format/png',
+    'https://sns-img-qc.xhscdn.com/origin1',
+    'https://sns-webpic-qc.xhscdn.com/default1!nd_dft_wlteh_webp_3',
+    'https://sns-webpic-qc.xhscdn.com/dft1',
+    'https://sns-webpic-qc.xhscdn.com/prv1',
+    'https://sns-webpic-qc.xhscdn.com/pre1!nd_prv_wlteh_webp_3',
+  ]);
+  assert.equal(imageOnly.images[0].liveUrls, undefined);
+  assert.deepEqual(imageOnly.images[1].liveUrls, [
+    'https://sns-video-bd.xhscdn.com/live2.mp4',
+    'https://sns-video-bd.xhscdn.com/live2-bak.mp4',
+  ]);
+  assert.deepEqual(imageOnly.music.urls, ['https://sns-video-bd.xhscdn.com/bgm.m4a']);
+  assert.equal(imageOnly.music.title, '夏日漫步');
+  assert.equal(imageOnly.music.author, '乐队A');
+  assert.equal(imageOnly.httpHeaders.Referer, 'https://www.xiaohongshu.com/');
+  assert.equal(imageOnly.info.webpage_url, `https://www.xiaohongshu.com/explore/${NOTE_ID}`);
+  assert.equal(imageOnly.info._type, 'images');
+  assert.deepEqual(imageOnly.info.images[0], imageOnly.images[0].urls);
+  assert.deepEqual(imageOnly.info.music, imageOnly.music.urls);
+  assert.equal(imageOnly.info.duration, 0);
+
+  // 没有标题时取正文第一行；没有图片地址的条目跳过；无音乐时 music 为 null；livePhoto:false 不收集实况流
+  const fallback = buildXiaohongshuImageInfo({
+    noteId: NOTE_ID,
+    type: 'normal',
+    desc: '#tag\n第二行才是标题\n第三行',
+    imageList: [
+      { urlDefault: 'https://sns-webpic-qc.xhscdn.com/only.jpg', livePhoto: false, stream: { h264: [{ masterUrl: 'https://sns-video-bd.xhscdn.com/no.mp4' }] } },
+      { urlDefault: '' },
+    ],
+  }, NOTE_ID);
+  assert.equal(fallback.title, '第二行才是标题');
+  assert.equal(fallback.images.length, 1);
+  assert.equal(fallback.images[0].liveUrls, undefined);
+  assert.equal(fallback.music, null);
+  assert.equal(fallback.uploader, '');
+
+  assert.equal(buildXiaohongshuImageInfo({ noteId: NOTE_ID, imageList: [] }, NOTE_ID), null);
+  assert.equal(buildXiaohongshuImageInfo(null, NOTE_ID), null);
 });
 
 test('小红书短链解析：xhslink.com 302 与 xhslink.cn HTML 跳转并保留 xsec_token', async () => {
@@ -307,11 +421,38 @@ test('小红书解析视频：短链→SSR 成功、带 Cookie、登录/风控/�
         ok: true,
         url: NOTE_URL,
         headers: headerBag({}),
-        text: async () => htmlWithState({ note: { noteDetailMap: { [NOTE_ID]: { note: { noteId: NOTE_ID, type: 'normal', title: '图文' } } } } }),
+        text: async () => htmlWithState({
+          note: {
+            noteDetailMap: {
+              [NOTE_ID]: {
+                note: {
+                  noteId: NOTE_ID,
+                  type: 'normal',
+                  title: '图文笔记',
+                  imageList: [{ urlDefault: 'https://sns-webpic-qc.xhscdn.com/a.jpg' }],
+                },
+              },
+            },
+          },
+        }),
       }),
     });
-    assert.equal(imageRes.ok, false);
-    assert.match(imageRes.error, /图文内容/);
+    assert.equal(imageRes.ok, true);
+    assert.equal(imageRes.kind, 'images');
+    assert.equal(imageRes.title, '图文笔记');
+    assert.equal(imageRes.images.length, 1);
+
+    const emptyRes = await resolveXiaohongshuVideo(NOTE_URL, {
+      fetchImpl: async () => ({
+        status: 200,
+        ok: true,
+        url: NOTE_URL,
+        headers: headerBag({}),
+        text: async () => htmlWithState({ note: { noteDetailMap: { [NOTE_ID]: { note: { noteId: NOTE_ID, type: 'normal', title: '空图文' } } } } }),
+      }),
+    });
+    assert.equal(emptyRes.ok, false);
+    assert.match(emptyRes.error, /没有找到可保存/);
 
     const network = await resolveXiaohongshuVideo(NOTE_URL, {
       fetchImpl: async () => { throw new Error('boom'); },

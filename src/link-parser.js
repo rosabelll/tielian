@@ -74,7 +74,7 @@ function extractId(platform, url) {
     if (video) return video[1];
     const modal = url.searchParams.get('modal_id');
     if (modal && /^\d+$/.test(modal)) return modal;
-    const note = url.pathname.match(/\/note\/(\d+)/);
+    const note = url.pathname.match(/\/(?:note|slides)\/(\d+)/);
     if (note) return note[1];
     return '';
   }

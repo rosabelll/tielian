@@ -132,3 +132,111 @@ test('媒体请求头不带 Referer：部分 douyinvod CDN 带 douyin.com Refere
   assert.equal(resolved.ok, true);
   assert.equal(shareHeaders.Referer, 'https://www.douyin.com/');
 });
+
+const IMAGE_ITEM = {
+  aweme_id: '7431266008815910153',
+  aweme_type: 68,
+  desc: '三十张摄影作品换你一个关注\n第二行说明 #摄影 #日常',
+  author: { nickname: '摄影作者', short_id: '11', uid: '22' },
+  images: [
+    {
+      width: 1440,
+      height: 1920,
+      url_list: [
+        'https://p3.douyinpic.com/a~tplv-dy-aweme-images:q75.webp?x=1',
+        'https://p3.douyinpic.com/a~tplv-dy-water-v2:q75.webp?x=1',
+      ],
+    },
+    {
+      width: 1440,
+      height: 1920,
+      url_list: ['https://p3.douyinpic.com/b~tplv-dy-aweme-images:q75.webp?x=2'],
+    },
+  ],
+  music: {
+    title: '原声-摄影作者',
+    author: '摄影作者',
+    play_url: { url_list: ['https://sf3-cdn-tos.douyin.com/aweme/v1/play/?music_id=1'] },
+  },
+  video: {
+    duration: 15000,
+    cover: { url_list: ['https://p3.douyinpic.com/cover.jpeg'] },
+    play_addr: { url_list: ['https://aweme.snssdk.com/aweme/v1/playwm/?line=0&ratio=720p&video_id=v0300'] },
+  },
+};
+
+test('抖音图文作品：识别为 images，优先无水印图片并附带背景音乐', () => {
+  const built = buildDouyinInfo(IMAGE_ITEM, '1080p');
+  assert.ok(built);
+  assert.equal(built.kind, 'images');
+  assert.equal(built.info._type, 'images');
+  assert.equal(built.id, '7431266008815910153');
+  assert.equal(built.title, '三十张摄影作品换你一个关注');
+  assert.equal(built.uploader, '摄影作者');
+  assert.equal(built.thumbnail, 'https://p3.douyinpic.com/cover.jpeg');
+  assert.equal(built.images.length, 2);
+  assert.match(built.images[0].urls[0], /tplv-dy-aweme-images/);
+  assert.match(built.images[0].urls[1], /water/);
+  assert.equal(built.images[1].urls.length, 1);
+  assert.equal(built.music.urls[0], 'https://sf3-cdn-tos.douyin.com/aweme/v1/play/?music_id=1');
+  assert.equal(built.music.title, '原声-摄影作者');
+  assert.equal(built.info.webpage_url, 'https://www.douyin.com/note/7431266008815910153');
+  // 图文媒体同样不带 Referer
+  assert.equal(built.info.http_headers.Referer, undefined);
+  assert.equal(built.httpHeaders.Referer, undefined);
+});
+
+test('抖音图文作品：没有音乐、图片全带水印、无图片时的分支', () => {
+  const noMusic = buildDouyinInfo({ ...IMAGE_ITEM, music: null }, '1080p');
+  assert.equal(noMusic.kind, 'images');
+  assert.equal(noMusic.music, null);
+  assert.deepEqual(noMusic.info.music, []);
+
+  const waterOnly = buildDouyinInfo({
+    ...IMAGE_ITEM,
+    images: [{ url_list: ['https://p3.douyinpic.com/x~tplv-dy-water-v2.webp'] }],
+    music: undefined,
+  }, '1080p');
+  assert.equal(waterOnly.kind, 'images');
+  assert.equal(waterOnly.images[0].urls[0], 'https://p3.douyinpic.com/x~tplv-dy-water-v2.webp');
+
+  // 没有图片的作品仍按视频处理
+  assert.equal(buildDouyinInfo({ ...SAMPLE_ITEM, images: [] }, '1080p').kind, 'video');
+  // 既没有图片地址也没有视频地址 → 解析失败
+  assert.equal(buildDouyinInfo({ ...IMAGE_ITEM, images: [], video: {} }, '1080p'), null);
+});
+
+test('图文分享页：/note/ 链接优先请求 /share/note/ 并返回 images 结果', async () => {
+  const calls = [];
+  const fakeFetch = async (url) => {
+    calls.push(String(url));
+    if (String(url) === 'https://www.iesdouyin.com/share/note/7431266008815910153/') {
+      return jsonResponse(shareHtml(IMAGE_ITEM));
+    }
+    return jsonResponse('', { ok: false, status: 404 });
+  };
+  const resolved = await resolveDouyinVideo('https://www.douyin.com/note/7431266008815910153', { fetchImpl: fakeFetch });
+  assert.equal(resolved.ok, true);
+  assert.equal(resolved.kind, 'images');
+  assert.equal(resolved.images.length, 2);
+  assert.equal(resolved.music.urls.length, 1);
+  assert.equal(calls[0], 'https://www.iesdouyin.com/share/note/7431266008815910153/');
+  assert.equal(calls.length, 1);
+});
+
+test('图文分享页：/share/note/ 拿不到条目时回退 /share/video/，/slides/ 链接也能识别', async () => {
+  const calls = [];
+  const fakeFetch = async (url) => {
+    calls.push(String(url));
+    if (String(url) === 'https://www.iesdouyin.com/share/video/7431266008815910153/') {
+      return jsonResponse(shareHtml(IMAGE_ITEM));
+    }
+    return jsonResponse('', { ok: false, status: 404 });
+  };
+  assert.equal(douyinIdFromUrl('https://www.douyin.com/slides/7431266008815910153'), '7431266008815910153');
+  const resolved = await resolveDouyinVideo('https://www.douyin.com/slides/7431266008815910153', { fetchImpl: fakeFetch });
+  assert.equal(resolved.ok, true);
+  assert.equal(resolved.kind, 'images');
+  assert.ok(calls[0].includes('/share/note/7431266008815910153/'));
+  assert.ok(calls[1].includes('/share/video/7431266008815910153/'));
+});

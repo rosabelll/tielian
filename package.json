@@ -1,7 +1,7 @@
 {
   "name": "tielian",
   "productName": "贴链一下",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "description": "常驻 Windows 任务栏的 B站 / 抖音 / 小红书 / 网易云音乐保存工具",
   "main": "src/main.js",
   "author": "rosabelll",
